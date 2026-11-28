@@ -337,6 +337,12 @@ class SightThing:
     x: float
     y: float
     angle: float  # radians, as the camera's: x = cos, y = sin
+    # The fight (cos20 #831), as the stream's last report says it: a marker that rises with every
+    # shot or attack (``firing`` plus ``pick``; a reader compares it with the one before), the
+    # radian of the last one (``aim``, a world angle like ``angle``) and the hit points.
+    shot: int = 0
+    aim: float | None = None
+    hp: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -405,6 +411,21 @@ class _Being:
     downed: bool
 
 
+def _fight_of(body: dict[str, Any]) -> tuple[int, float | None, float | None]:
+    """(shot marker, aim, hit points) of a stream body; what is not a number is left out."""
+    marker = 0
+    for word in ("firing", "pick"):
+        value = body.get(word)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            marker += value
+    aim, hp = body.get("aim"), body.get("hp")
+    return (
+        marker,
+        float(aim) if isinstance(aim, (int, float)) and math.isfinite(aim) else None,
+        float(hp) if isinstance(hp, (int, float)) and math.isfinite(hp) else None,
+    )
+
+
 class Pov:
     """The camera "through its eyes": a marauder crosses the field and looks ahead."""
 
@@ -420,6 +441,7 @@ class Pov:
         self.foes: list[_Being] = []
         self.down: frozenset[Any] = frozenset()
         self.traits: dict[Any, tuple[str, bool]] = {}  # id -> (sight kind, down) of the report
+        self.fights: dict[Any, tuple[int, float | None, float | None]] = {}  # id -> _fight_of
         self.step_no = 0
         self.tilt = 0.0  # the look up (below zero) or down, as a share of the picture's height
         self._turn = 0.0
@@ -440,6 +462,9 @@ class Pov:
         if self.step_no % _TICK_STEPS == 0:
             self.field.tick()
 
+    def _fight(self, key: Any) -> tuple[int, float | None, float | None]:
+        return self.fights.get(key, (0, None, None))
+
     def sight(self) -> Sight:
         """The field, the camera and the things now, for a reader outside (read only)."""
         marauders = self.field.marauders
@@ -449,10 +474,10 @@ class Pov:
             key = self.keys[i] if own else i
             lying = own and key in self.down
             kind, angle = ("corpse", 0.0) if lying else ("marauder", m[2])
-            things.append(SightThing(("m", key), kind, m[0], m[1], angle))
+            things.append(SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key)))
         for b in self.foes:
             kind, angle = ("corpse", 0.0) if b.downed else (b.kind, b.angle)
-            things.append(SightThing(("m", b.key), kind, b.x, b.y, angle))
+            things.append(SightThing(("m", b.key), kind, b.x, b.y, angle, *self._fight(b.key)))
         seen: dict[tuple[float, float], int] = {}
         for x, y in self.field.loot:  # a loot box never moves: its place is its identity
             seen[(x, y)] = n = seen.get((x, y), 0) + 1
@@ -1084,6 +1109,7 @@ class Live(Follow):
             e["id"]: (_SIGHT_KIND.get(str(e.get("kind")), "marauder"), bool(e.get("downed")))
             for e in pair[1][1]
         }
+        self.fights = {e["id"]: _fight_of(e) for e in pair[1][1]}
         return (pair[0][0], pair[0][2]), (pair[1][0], pair[1][2])
 
     def sight(self) -> Sight:

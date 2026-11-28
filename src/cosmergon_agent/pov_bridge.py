@@ -64,7 +64,8 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # square of the field's rim: ``R`` ring, ``K`` alcove, ``P`` shaftlo, ``Q`` shafthi in a row),
 # ``rubble`` (``r`` a wall blown up, ``u`` a tower blown up), ``deployable`` (the kinds ``bomb``,
 # ``mega_bomb`` and ``mine``), ``hole`` (``H`` a hole in the floor) and ``below`` (``below k`` lines
-# for the levels under the camera's, k = 1..16; only together with ``hole``).
+# for the levels under the camera's, k = 1..16; only together with ``hole``) and ``fight``
+# (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831).
 CAPABILITIES = frozenset(
     {
         "own",
@@ -79,6 +80,7 @@ CAPABILITIES = frozenset(
         "deployable",
         "hole",
         "below",
+        "fight",
     }
 )
 _BUNKS = 16  # bunks on a wall of the rim
@@ -301,6 +303,7 @@ class Window:
         self._known: set[int] = set()  # ids the program may hold
         self._cooling: set[int] = set()  # freed in the last update, not yet to be given again
         self._free: set[int] = set(range(MAX_THINGS))
+        self._fought: dict[object, tuple[int, float | None]] = {}  # key -> (shot, hp) last seen
         self._cam = ""
         self._shaft = ""  # the shaft line last sent with a floor off the ground, "" for none
         self._world = _WorldTold()
@@ -312,6 +315,7 @@ class Window:
         """The program may have missed lines: the next update is the whole window."""
         self._origin = None
         self._text, self._cam, self._shaft = {}, "", ""
+        self._fought = {}
         self._world.forget()
         self._wipe |= set(self._levels)
         self._levels, self._on = {}, None
@@ -329,11 +333,13 @@ class Window:
         )
         full = old != origin
         rows = _rows(sight, origin, "own" in self._caps, ring, self._caps)
-        things = self._things(sight, origin)
+        fights: dict[object, tuple[int, str, float | None]] = {}
+        things = self._things(sight, origin, fights)
         lines = self._world.lines(sight.world) if "world" in self._caps else []
         lines += [_origin_line(sight, origin)] if full and "origin" in self._caps else []
         lines += _all_rows(rows) if full else _changed_rows(self._rows, rows)
         lines += self._thing_lines(things, full)
+        lines += self._fight_lines(fights) if "fight" in self._caps else []
         lines += self._below_lines(sight, origin, rows, full)
         lines += self._shaft_lines(sight, origin, full) if ring and "shaft" in self._caps else []
         cam = f"cam {_cam(sight, origin)}"
@@ -415,8 +421,16 @@ class Window:
         down = [] if not was or was.split()[1:3] == now.split()[1:3] else [_grounded(was)]
         return down + ([now] if now else [])
 
-    def _things(self, sight: Sight, origin: tuple[int, int]) -> dict[object, tuple[str, str]]:
-        """The things in the window, the nearest ``MAX_THINGS``: key -> (kind, "x y angle")."""
+    def _things(
+        self,
+        sight: Sight,
+        origin: tuple[int, int],
+        fights: dict[object, tuple[int, str, float | None]] | None = None,
+    ) -> dict[object, tuple[str, str]]:
+        """The things in the window, the nearest ``MAX_THINGS``: key -> (kind, "x y angle").
+
+        With ``fights`` it also gets, of each thing told, key -> (shot marker, aim as told, hp).
+        """
         found = []
         for thing in (*sight.things, *sight.deployables):
             kind = self._kind(thing.kind)
@@ -429,7 +443,28 @@ class Window:
         for _, _, thing, kind, (px, py) in found[:MAX_THINGS]:
             out[thing.key] = (kind, f"{_num(px, _POS_MOST)} {_num(py, _POS_MOST)} "
                               f"{_angle(thing.angle)}")  # fmt: skip
+            if fights is not None:
+                aim = thing.aim
+                if aim is None or not math.isfinite(aim):
+                    aim = thing.angle
+                fights[thing.key] = (thing.shot, _angle(aim), thing.hp)
         return out
+
+    def _fight_lines(self, fights: dict[object, tuple[int, str, float | None]]) -> list[str]:
+        """``shot`` for a thing whose marker moved, ``hit`` for one whose hit points fell, since
+        the update before. A thing seen the first time is no fight: nothing is told of it."""
+        lines = []
+        for key, (shot, aim, hp) in fights.items():
+            before = self._fought.get(key)
+            if before is not None:
+                if shot != before[0]:
+                    lines.append(f"shot {self._ids[key]} {aim}")
+                if hp is not None and before[1] is not None and hp < before[1]:
+                    lines.append(f"hit {self._ids[key]}")
+            self._fought[key] = (shot, hp)
+        for key in [k for k in self._fought if k not in fights]:
+            del self._fought[key]
+        return lines
 
     def _kind(self, kind: str) -> str | None:
         """The kind the program is told, or None for a thing it must not be told of.
