@@ -34,6 +34,9 @@ from typing import Any
 
 # What stands on a square of the field (the drawer's kinds).
 EMPTY, CELL, OWN, WALL, TOWER = 0, 1, 2, 3, 4
+# Squares that are drawn but never stop a body or a look (``Field.shown``, not ``Field.at``): a wall
+# blown up, a tower blown up (a stump), a hole in the floor (cos20 #923).
+RUBBLE, TOWER_DOWN, HOLE = 5, 6, 7
 CELL_M = 4.0  # a cell is 4 m (marauder.js CELL_SIZE); the stream speaks in metres
 
 # --- tension (own choices, tuned by eye; ``_TAU`` is the time the tension takes to ebb) --------

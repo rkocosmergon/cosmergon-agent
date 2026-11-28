@@ -11,6 +11,7 @@ Stdlib only, no Textual. Nothing here raises into the dashboard.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -28,7 +29,7 @@ from zoneinfo import ZoneInfo
 from cosmergon_agent import pov_place
 
 if TYPE_CHECKING:
-    from cosmergon_agent.scope import Sight, SightWorld
+    from cosmergon_agent.scope import Sight, SightLevel, SightWorld
 
 GRID = 48  # squares on a side of the program's window
 MARGIN = 22  # squares: ceil(scope._FAR) = 22, how far a look reaches (the test compares both)
@@ -46,15 +47,40 @@ _NAMES = {
     "K": "alcove",
     "P": "shaftlo",
     "Q": "shafthi",
+    "r": "rubble",
+    "u": "tower_down",
+    "H": "hole",
 }
 _CHARS = {0: ".", 1: "#", 2: "#", 3: "=", 4: "T"}  # _posture: EMPTY, CELL, OWN, WALL, TOWER
 _CHARS_OWN = {**_CHARS, 2: "O"}  # for a program that knows its own kind of square
+# _posture: RUBBLE, TOWER_DOWN, HOLE, each only for a program that has the word of the same name
+_CHARS_WORD = {"rubble": {5: "r", 6: "u"}, "hole": {7: "H"}}
+_DEPLOYABLES = ("bomb", "mega_bomb", "mine")  # the kinds of thing ``deployable`` brings
+_BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` k = 1..16)
 # What a program may be able to do beyond the first protocol, named in its ``capabilities`` file:
 # ``own`` (``O`` in a row, ``own`` as a kind), ``origin``, ``daytime``, ``clouds``, ``world``
 # (``world``, ``cube`` and ``nocube`` lines), ``kinds`` (the kinds of thing ``monster``, ``bird``
 # and ``corpse``; a ``thing`` line may give a known id another kind) and ``ring`` (the kinds of
-# square of the field's rim: ``R`` ring, ``K`` alcove, ``P`` shaftlo, ``Q`` shafthi in a row).
-CAPABILITIES = frozenset({"own", "origin", "daytime", "clouds", "world", "kinds", "ring", "shaft"})
+# square of the field's rim: ``R`` ring, ``K`` alcove, ``P`` shaftlo, ``Q`` shafthi in a row),
+# ``rubble`` (``r`` a wall blown up, ``u`` a tower blown up), ``deployable`` (the kinds ``bomb``,
+# ``mega_bomb`` and ``mine``), ``hole`` (``H`` a hole in the floor) and ``below`` (``below k`` lines
+# for the levels under the camera's, k = 1..16; only together with ``hole``).
+CAPABILITIES = frozenset(
+    {
+        "own",
+        "origin",
+        "daytime",
+        "clouds",
+        "world",
+        "kinds",
+        "ring",
+        "shaft",
+        "rubble",
+        "deployable",
+        "hole",
+        "below",
+    }
+)
 _BUNKS = 16  # bunks on a wall of the rim
 _SHAFT = (1, 2)  # the positions along a wall (from its start) of the two squares of a shaft
 _UNITS_M = 32  # the program's units a metre
@@ -278,12 +304,17 @@ class Window:
         self._cam = ""
         self._shaft = ""  # the shaft line last sent with a floor off the ground, "" for none
         self._world = _WorldTold()
+        self._levels: dict[int, Window] = {}  # k -> what was told of the level k under the camera's
+        self._wipe: set[int] = set()  # levels to say ``clear`` of at the next update (a reset)
+        self._on: tuple[object, object] | None = None  # (level and cube, the sight's ``below``)
 
     def reset(self) -> None:
         """The program may have missed lines: the next update is the whole window."""
         self._origin = None
         self._text, self._cam, self._shaft = {}, "", ""
         self._world.forget()
+        self._wipe |= set(self._levels)
+        self._levels, self._on = {}, None
 
     def update(self, sight: Sight | None) -> list[str]:
         """The lines that bring the program to ``sight``; empty when nothing changed."""
@@ -297,17 +328,75 @@ class Window:
             _axis(sight.y, sight.side, sight.torus, oy, ring),
         )
         full = old != origin
-        rows = _rows(sight, origin, "own" in self._caps, ring)
+        rows = _rows(sight, origin, "own" in self._caps, ring, self._caps)
         things = self._things(sight, origin)
         lines = self._world.lines(sight.world) if "world" in self._caps else []
         lines += [_origin_line(sight, origin)] if full and "origin" in self._caps else []
         lines += _all_rows(rows) if full else _changed_rows(self._rows, rows)
         lines += self._thing_lines(things, full)
+        lines += self._below_lines(sight, origin, rows, full)
         lines += self._shaft_lines(sight, origin, full) if ring and "shaft" in self._caps else []
         cam = f"cam {_cam(sight, origin)}"
         if full or cam != self._cam:
             lines.append(cam)
         self._origin, self._rows, self._cam = origin, rows, cam
+        return lines
+
+    def _below_lines(
+        self, sight: Sight, origin: tuple[int, int], rows: list[str], full: bool
+    ) -> list[str]:
+        """The levels under the camera's, as long as a hole of the one above lies in the window.
+
+        ``below k`` lines for k = 1, 2, ... until a level shows no hole, there is none under it,
+        or ``_BELOW_MOST``; a level no longer wanted is said ``clear`` once. A new level or cube
+        clears them all and builds them anew. A level not read yet stops the chain for now and
+        leaves what lies deeper as it is.
+        """
+        has = {"below", "hole"} <= self._caps and sight.below is not None
+        now = (sight.world.level, sight.world.cube) if has and sight.world else None
+        mine = (now, sight.below if now else None)
+        lines = [f"below {k} clear" for k in sorted(self._wipe)]
+        self._wipe = set()
+        if mine != self._on:
+            lines += [f"below {k} clear" for k in sorted(self._levels)]
+            self._levels, self._on = {}, mine
+        if now is None or sight.below is None:
+            return lines
+        wanted, held = 0, _BELOW_MOST + 1
+        while wanted < _BELOW_MOST and any("H" in row for row in rows):
+            k = wanted + 1
+            level = sight.below(k)
+            if level is None:
+                held = k
+                break
+            sub = self._levels.get(k)
+            fresh = sub is None
+            if sub is None:
+                sub = self._levels[k] = Window(self._caps)
+            lines += [f"below {k} {x}" for x in sub._level(sight, level, origin, full or fresh)]
+            rows, wanted = sub._rows, k
+        for k in sorted(k for k in self._levels if wanted < k < held):
+            del self._levels[k]
+            lines.append(f"below {k} clear")
+        return lines
+
+    def _level(
+        self, sight: Sight, level: SightLevel, origin: tuple[int, int], full: bool
+    ) -> list[str]:
+        """The rows and things of another level of the cube, as lines of this level's window."""
+        under = dataclasses.replace(
+            sight,
+            at=level.at,
+            shown=level.shown,
+            things=level.things,
+            deployables=(),
+            world=None,
+            below=None,
+        )
+        rows = _rows(under, origin, "own" in self._caps, False, self._caps)
+        lines = _all_rows(rows) if full else _changed_rows(self._rows, rows)
+        lines += self._thing_lines(self._things(under, origin), full)
+        self._rows = rows
         return lines
 
     def _shaft_lines(self, sight: Sight, origin: tuple[int, int], full: bool) -> list[str]:
@@ -329,7 +418,7 @@ class Window:
     def _things(self, sight: Sight, origin: tuple[int, int]) -> dict[object, tuple[str, str]]:
         """The things in the window, the nearest ``MAX_THINGS``: key -> (kind, "x y angle")."""
         found = []
-        for thing in sight.things:
+        for thing in (*sight.things, *sight.deployables):
             kind = self._kind(thing.kind)
             at = _place(sight, origin, thing.x, thing.y)
             if kind is not None and at is not None and math.isfinite(thing.angle):
@@ -346,8 +435,11 @@ class Window:
         """The kind the program is told, or None for a thing it must not be told of.
 
         Without ``kinds`` a monster or a bird is a marauder (the only figure it has), and a
-        body that is down is not sent at all: a lying body must not show up standing.
+        body that is down is not sent at all: a lying body must not show up standing. Bombs and
+        mines are told only to a program that has ``deployable``.
         """
+        if kind in _DEPLOYABLES:
+            return kind if "deployable" in self._caps else None
         if "kinds" in self._caps:
             return kind
         if kind == "corpse":
@@ -535,7 +627,11 @@ def _rim(side: int, x: int, y: int) -> str | None:
 
 
 def _rows(
-    sight: Sight, origin: tuple[int, int], own: bool = False, ring: bool = False
+    sight: Sight,
+    origin: tuple[int, int],
+    own: bool = False,
+    ring: bool = False,
+    words: frozenset[str] = frozenset(),
 ) -> list[str]:
     """The window's rows, south (program y 0) first, each 48 characters west to east.
 
@@ -543,12 +639,16 @@ def _rows(
     torus, which has no edge); no square of the field is ever replaced by one.
     """
     ox, oy = origin
-    chars = _CHARS_OWN if own else _CHARS
+    chars = dict(_CHARS_OWN if own else _CHARS)
+    for word, extra in _CHARS_WORD.items():
+        if word in words:
+            chars.update(extra)
+    at = sight.shown or sight.at  # what is drawn; a sight that knows no more says what stands
     rim = ring and not sight.torus
 
     def char(x: int, y: int) -> str:
         found = _rim(sight.side, x, y) if rim else None
-        return found or chars.get(sight.at(x, y), ".")
+        return found or chars.get(at(x, y), ".")
 
     return ["".join(char(ox + px, oy + GRID - 1 - py) for px in range(GRID)) for py in range(GRID)]
 

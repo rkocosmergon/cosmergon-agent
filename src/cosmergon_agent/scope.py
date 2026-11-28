@@ -30,7 +30,16 @@ from collections.abc import Callable, Collection
 from typing import Any
 
 from cosmergon_agent import _posture, pov_bridge
-from cosmergon_agent._posture import CELL, EMPTY, OWN, TOWER, WALL  # what stands on a square
+from cosmergon_agent._posture import (  # what stands on a square
+    CELL,
+    EMPTY,
+    HOLE,
+    OWN,
+    RUBBLE,
+    TOWER,
+    TOWER_DOWN,
+    WALL,
+)
 
 # Sizes in cells, as the browser's first-person view has them (marauder.js: cell 4 m, eye
 # 1.28 m, body 1.75 m, loot box 1.4 m); wall = half a storey (founder, 17.11.2026); tower =
@@ -152,6 +161,32 @@ def _surface(
     return ".", 2
 
 
+def _hole_rect(hole: Any) -> tuple[int, int, int, int]:
+    """The square of a hole of the world's answer as a half-open rectangle; else an empty one."""
+    try:
+        x, y = int(hole["x"]), int(hole["y"])
+    except (KeyError, TypeError, ValueError):
+        return 0, 0, 0, 0
+    return x, y, x + 1, y + 1
+
+
+_DEPLOYABLES = ("bomb", "mega_bomb", "mine")
+
+
+def _deployables(found: Any) -> list[SightThing]:
+    """Bombs, mega bombs and mines of a level as things; their places are metres in the world."""
+    out = []
+    for item in found if isinstance(found, list) else []:
+        try:
+            kind, x, y = str(item["kind"]), float(item["x"]), float(item["y"])
+            key = ("d", str(item["id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if kind in _DEPLOYABLES and math.isfinite(x) and math.isfinite(y):
+            out.append(SightThing(key, kind, x / _METRES, y / _METRES, 0.0))
+    return out
+
+
 def _rect(value: Any) -> tuple[int, int, int, int]:
     """A half-open rectangle of the world's answer; anything else is an empty one."""
     try:
@@ -179,6 +214,10 @@ class Field:
         rng = random.Random(seed)  # nosec B311 — a made-up field for the probe, no secret
         self.side = side
         self.torus = True  # the made-up field has no edge; a field of the world has
+        # Squares that are only drawn (RUBBLE, TOWER_DOWN, HOLE): ``at`` still says EMPTY there,
+        # so that walking and looking are as before (cos20 #923). Bombs and mines lying about.
+        self.marks: dict[tuple[int, int], int] = {}
+        self.deployables: list[SightThing] = []
         self.grid = [[EMPTY] * side for _ in range(side)]
         for _ in range(side * side // 60):
             x, y, kind = rng.randrange(side), rng.randrange(side), rng.choice((CELL, CELL, OWN))
@@ -213,9 +252,16 @@ class Field:
             if wall.get("active"):
                 field._put(*_rect(wall.get("rect")), WALL)
                 field._put(*_rect(wall.get("door")), EMPTY)
+            else:
+                field._mark(*_rect(wall.get("rect")), RUBBLE)
         for tower in built.get("towers") or []:
             if tower.get("active"):
                 field._put(*_rect(tower.get("rect")), TOWER)
+            else:
+                field._mark(*_rect(tower.get("rect")), TOWER_DOWN)
+        for hole in level.get("holes") or []:
+            field._mark(*_hole_rect(hole), HOLE)
+        field.deployables = _deployables(level.get("deployables"))
         field.loot = [(b["x"] + 0.5, b["y"] + 0.5) for b in level.get("loot_boxes") or []]
         field.marauders = []
         return field
@@ -225,6 +271,20 @@ class Field:
         for y in range(max(0, y0), min(self.side, y1)):
             for x in range(max(0, x0), min(self.side, x1)):
                 self.grid[y][x] = kind
+
+    def _mark(self, x0: int, y0: int, x1: int, y1: int, kind: int) -> None:
+        """Remember a drawn-only kind for the squares of a half-open rectangle, inside the field."""
+        for y in range(max(0, y0), min(self.side, y1)):
+            for x in range(max(0, x0), min(self.side, x1)):
+                self.marks[(x, y)] = kind
+
+    def shown(self, x: int, y: int) -> int:
+        """What is drawn on a square: ``at``, and where that is nothing, rubble, a stump or a hole.
+
+        Whatever ``at`` finds wins (a cell in a hole is a cell). Nothing here is read for walking
+        or looking; those keep to ``at``.
+        """
+        return self.at(x, y) or self.marks.get((x, y), EMPTY)
 
     def tick(self) -> None:
         """One generation of Conway's rules; walls stay, a new cell takes its neighbours' kind."""
@@ -280,6 +340,17 @@ class SightThing:
 
 
 @dataclasses.dataclass(frozen=True)
+class SightLevel:
+    """Another level of the cube as a reader outside sees it (cos20 #923): the squares as drawn
+    (``shown``, with rubble, stumps and holes), the squares as walked (``at``) and the things
+    lying about (loot, bombs, mines)."""
+
+    at: Callable[[int, int], int]
+    shown: Callable[[int, int], int]
+    things: tuple[SightThing, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class SightWorld:
     """Where the shown field lies in the world, for a reader outside (cos20 #799).
 
@@ -312,6 +383,14 @@ class Sight:
     things: tuple[SightThing, ...]
     world: SightWorld | None = None
     lift: float = 0.0  # metres the camera's body stands above the floor of its level (in a shaft)
+    # What is drawn on a square (``at`` and, where that is nothing, rubble, a stump, a hole);
+    # ``None``: as ``at`` (cos20 #923). Walking and looking never read it.
+    shown: Callable[[int, int], int] | None = None
+    deployables: tuple[SightThing, ...] = ()  # bombs, mega bombs and mines of this level
+    # The level ``k`` below the camera's (1, 2, ...), ``None`` where there is none or it is not
+    # read yet; ``None`` as a whole where the sight knows no levels. Cheap to call: a level is
+    # read from the world as rarely as the camera's own (``Stream.field``).
+    below: Callable[[int], SightLevel | None] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -379,7 +458,17 @@ class Pov:
             seen[(x, y)] = n = seen.get((x, y), 0) + 1
             things.append(SightThing(("l", x, y, n), "loot", x, y, 0.0))
         field = self.field
-        return Sight(field.side, field.torus, field.at, self.x, self.y, self.angle, tuple(things))
+        return Sight(
+            field.side,
+            field.torus,
+            field.at,
+            self.x,
+            self.y,
+            self.angle,
+            tuple(things),
+            shown=field.shown,
+            deployables=tuple(field.deployables),
+        )
 
     def _free(self, off: float) -> float:
         """How far the way is free in a direction, in cells."""
@@ -1009,7 +1098,22 @@ class Live(Follow):
         world = SightWorld(
             self.level_seen, self.field.side, None if own is None else own[:3], others
         )
-        return dataclasses.replace(seen, world=world, lift=self.lift)
+        return dataclasses.replace(seen, world=world, lift=self.lift, below=self._below)
+
+    def _below(self, k: int) -> SightLevel | None:
+        """The level ``k`` under the one shown, read like it; ``None`` below the lowest level."""
+        level = None if self.level_seen is None else self.level_seen - k
+        if level is None or level < 0:
+            return None
+        field = self.stream.field(level)
+        if field is None:
+            return None
+        seen: dict[tuple[float, float], int] = {}
+        things = []
+        for x, y in field.loot:  # as the camera's own level: the place is the identity
+            seen[(x, y)] = n = seen.get((x, y), 0) + 1
+            things.append(SightThing(("l", x, y, n), "loot", x, y, 0.0))
+        return SightLevel(field.at, field.shown, (*things, *field.deployables))
 
     def _glide(self, before: _Report, after: _Report) -> None:
         """The others and the heading as before; the body on a spline where its speeds fit,
