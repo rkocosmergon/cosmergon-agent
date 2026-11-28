@@ -343,6 +343,9 @@ class SightThing:
     shot: int = 0
     aim: float | None = None
     hp: float | None = None
+    # Metres of the feet over the floor of the level shown while the body falls through holes
+    # (negative: below it, on its way down); ``None`` for a body that stands (cos20 #923 V6).
+    z: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -397,6 +400,9 @@ class Sight:
     # read yet; ``None`` as a whole where the sight knows no levels. Cheap to call: a level is
     # read from the world as rarely as the camera's own (``Stream.field``).
     below: Callable[[int], SightLevel | None] | None = None
+    # Metres of the camera body's feet over the floor of the shown level while it falls,
+    # ``None`` while it stands (only a ``Live`` with ``fall`` set says it; cos20 #923 V6).
+    feet: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -442,6 +448,7 @@ class Pov:
         self.down: frozenset[Any] = frozenset()
         self.traits: dict[Any, tuple[str, bool]] = {}  # id -> (sight kind, down) of the report
         self.fights: dict[Any, tuple[int, float | None, float | None]] = {}  # id -> _fight_of
+        self.heights: dict[Any, float] = {}  # id -> metres over the floor of a body that falls
         self.step_no = 0
         self.tilt = 0.0  # the look up (below zero) or down, as a share of the picture's height
         self._turn = 0.0
@@ -474,10 +481,12 @@ class Pov:
             key = self.keys[i] if own else i
             lying = own and key in self.down
             kind, angle = ("corpse", 0.0) if lying else ("marauder", m[2])
-            things.append(SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key)))
+            z = self.heights.get(key)
+            things.append(SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key), z))
         for b in self.foes:
             kind, angle = ("corpse", 0.0) if b.downed else (b.kind, b.angle)
-            things.append(SightThing(("m", b.key), kind, b.x, b.y, angle, *self._fight(b.key)))
+            z = self.heights.get(b.key)
+            things.append(SightThing(("m", b.key), kind, b.x, b.y, angle, *self._fight(b.key), z))
         seen: dict[tuple[float, float], int] = {}
         for x, y in self.field.loot:  # a loot box never moves: its place is its identity
             seen[(x, y)] = n = seen.get((x, y), 0) + 1
@@ -693,6 +702,8 @@ def _kept_off(
 
 _Report = tuple[float, dict[str, Any]]  # seconds, {id: (x, y, vx, vy)} in cells
 _METRES = _posture.CELL_M  # a cell is 4 m (marauder.js CELL_SIZE); the stream speaks in metres
+_FOOT_LIMIT = 41 / 32  # metres the feet may sink below a floor before the eye is under it
+_FALL_DEPTH = 64.0  # metres below a floor a falling body still counts as a thing of that level
 
 
 def _in_cells(body: dict[str, Any]) -> tuple[float, float, float, float]:
@@ -1077,13 +1088,16 @@ class Live(Follow):
             self.idle_since = time.monotonic()
         level = out[self.hero_id]["z"]
         self._locate()
-        field = self.stream.field(int(level // _METRES))
+        shown = self._shown(level)
+        field = self.stream.field(shown)
         if field is None:
             self.note = "loading the level"
             return
         self.note, self.field, self.hero = "", field, self.hero_id
-        self.level_seen = int(level // _METRES)
+        self.level_seen = shown
         self.lift = float(level) - _METRES * self.level_seen  # above 0 only between two levels
+        falls = self.fall and out[self.hero_id].get("fall") is True
+        self.feet = self.lift if falls else None
         now = self._timer()
         self.clock = now - self._BEHIND
         later = [i for i, (t, _) in enumerate(reports) if t >= self.clock]
@@ -1092,24 +1106,61 @@ class Live(Follow):
         if len(reports) > 1:  # only the two reports the clock stands between are worked out
             before, after = self._around(at, level)
             self._glide(before, after)
+            self._lower(before[0], after[0])
             self._heading = self.angle
             self._pose(now, reports)
 
     lift = 0.0  # the hero's height above the floor of its level, in metres
+    # With ``fall`` (a program that has the word) the level shown is the one the hero's eye is
+    # in, bodies that fall through holes are things of it, and ``feet`` says the hero's own fall.
+    fall = False
+    feet: float | None = None
+    _zs: tuple[tuple[float, dict[Any, float]], tuple[float, dict[Any, float]]] | None = None
+
+    def _shown(self, z: float) -> int:
+        """The level to show for a body at height ``z`` metres: its floor, or with ``fall``
+        the one whose floor the eye (``_FOOT_LIMIT`` above the feet) has not yet left."""
+        return int((z + (_FOOT_LIMIT if self.fall else 0.0)) // _METRES)
+
+    def _here(self, body: dict[str, Any], level: float) -> bool:
+        """Whether a body of the stream is a thing of the level shown (or the hero itself)."""
+        if not self.fall:
+            return bool(body["z"] == level)
+        floor = _METRES * (self.level_seen or 0)
+        if body["id"] == self.hero_id or body["z"] == floor:
+            return True
+        return body.get("fall") is True and floor - _FALL_DEPTH <= body["z"] <= floor + _METRES
+
+    def _lower(self, t0: float, t1: float) -> None:
+        """The heights of the bodies that fall, between the two reports, by the clock."""
+        self.heights = {}
+        if not self.fall or self._zs is None:
+            return
+        (_, old), (_, new) = self._zs
+        share = min(1.0, max(0.0, (self.clock - t0) / (t1 - t0))) if t1 > t0 else 1.0
+        floor = _METRES * (self.level_seen or 0)
+        for key, z1 in new.items():
+            z = old.get(key, z1) + (z1 - old.get(key, z1)) * share
+            if z != floor and key != self.hero_id:
+                self.heights[key] = z - floor
 
     def _around(self, at: int, level: float) -> tuple[_Report, _Report]:
         """The two reports before and at ``at``, on one level, with the stream's monsters and
         birds among the marauders; and what the newer one says of each body's kind and state."""
         beings = dict(getattr(self.stream, "beings", []))
-        pair = []
+        pair: list[Any] = []
+        zs: list[Any] = []
         for stamp, found in self.stream.reports[at - 1 : at + 1]:
             bodies = [*found, *beings.get(stamp, [])]
-            pair.append((stamp, bodies, {e["id"]: _in_cells(e) for e in bodies if e["z"] == level}))
+            here = [e for e in bodies if self._here(e, level)]
+            pair.append((stamp, bodies, {e["id"]: _in_cells(e) for e in here}))
+            zs.append((stamp, {e["id"]: e["z"] for e in here}))
         self.traits = {
             e["id"]: (_SIGHT_KIND.get(str(e.get("kind")), "marauder"), bool(e.get("downed")))
             for e in pair[1][1]
         }
         self.fights = {e["id"]: _fight_of(e) for e in pair[1][1]}
+        self._zs = (zs[0], zs[1])
         return (pair[0][0], pair[0][2]), (pair[1][0], pair[1][2])
 
     def sight(self) -> Sight:
@@ -1124,7 +1175,9 @@ class Live(Follow):
         world = SightWorld(
             self.level_seen, self.field.side, None if own is None else own[:3], others
         )
-        return dataclasses.replace(seen, world=world, lift=self.lift, below=self._below)
+        return dataclasses.replace(
+            seen, world=world, lift=self.lift, below=self._below, feet=self.feet
+        )
 
     def _below(self, k: int) -> SightLevel | None:
         """The level ``k`` under the one shown, read like it; ``None`` below the lowest level."""
@@ -1386,6 +1439,7 @@ class Scope:
     def __init__(self, base_url: str, cam: str = RANDOM) -> None:
         self.base_url, self.cam = base_url.rstrip("/"), cam
         self.fine = False  # half blocks in place of signs: twice the rows, no texture
+        self.fall = False  # a program with the word ``fall`` looks on: see ``Live.fall``
         self.bodies: list[dict[str, Any]] = []
         self._streams: dict[str, Stream] = {}
         self._camera: Live | None = None
@@ -1513,6 +1567,7 @@ class Scope:
             stream = self._streams[cube]
             self._camera = Flight(stream) if self.cam == FLIGHT else Live(stream, hero, label)
             self._made_for = (self.cam, cube)
+        self._camera.fall = self.fall
         return self._camera
 
     @staticmethod

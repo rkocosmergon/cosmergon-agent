@@ -6246,6 +6246,8 @@ class CosmergonDashboard(_PrivateApp):
     def _scope_bridge_end(self) -> None:
         """Close the program; the character picture is back."""
         bridge, self._scope_bridge = self._scope_bridge, None
+        if self._scope is not None:
+            self._scope.fall = False
         if bridge is not None:
             self._scope_extern = False
             bridge.close()
@@ -6255,6 +6257,7 @@ class CosmergonDashboard(_PrivateApp):
         bridge = self._scope_bridge
         if bridge is None:
             return
+        view.fall = "fall" in bridge.caps  # the camera shows a fall to a program that has it
         try:
             bridge.push(view.sight())
         except Exception:  # the picture is a courtesy, never a crash here

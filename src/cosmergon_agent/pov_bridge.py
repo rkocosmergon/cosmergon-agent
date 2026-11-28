@@ -64,8 +64,10 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # square of the field's rim: ``R`` ring, ``K`` alcove, ``P`` shaftlo, ``Q`` shafthi in a row),
 # ``rubble`` (``r`` a wall blown up, ``u`` a tower blown up), ``deployable`` (the kinds ``bomb``,
 # ``mega_bomb`` and ``mine``), ``hole`` (``H`` a hole in the floor) and ``below`` (``below k`` lines
-# for the levels under the camera's, k = 1..16; only together with ``hole``) and ``fight``
-# (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831).
+# for the levels under the camera's, k = 1..16; only together with ``hole``), ``fight``
+# (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831) and
+# ``fall`` (a last number on ``cam`` and ``thing``: the height of the feet over the floor of the
+# level shown, in units; the camera changes level when the eye sinks under the floor; #923 V6).
 CAPABILITIES = frozenset(
     {
         "own",
@@ -81,11 +83,14 @@ CAPABILITIES = frozenset(
         "hole",
         "below",
         "fight",
+        "fall",
     }
 )
 _BUNKS = 16  # bunks on a wall of the rim
 _SHAFT = (1, 2)  # the positions along a wall (from its start) of the two squares of a shaft
 _UNITS_M = 32  # the program's units a metre
+_FALL_CAM = 128  # the camera's feet over the floor in units, at most (and at least minus this)
+_FALL_THING = (-2048, 128)  # a thing's feet over the floor in units, the program's limits
 _SHAFT_MOST = 100  # the highest floor of a shaft the program takes (its ceiling is at 109)
 _LIKE_MARAUDER = frozenset({"monster", "bird"})  # what a program without ``kinds`` draws so
 _CAPS_FILE = "capabilities"  # next to the program; a program without it gets the first protocol
@@ -342,7 +347,7 @@ class Window:
         lines += self._fight_lines(fights) if "fight" in self._caps else []
         lines += self._below_lines(sight, origin, rows, full)
         lines += self._shaft_lines(sight, origin, full) if ring and "shaft" in self._caps else []
-        cam = f"cam {_cam(sight, origin)}"
+        cam = f"cam {_cam(sight, origin, 'fall' in self._caps)}"
         if full or cam != self._cam:
             lines.append(cam)
         self._origin, self._rows, self._cam = origin, rows, cam
@@ -432,7 +437,10 @@ class Window:
         With ``fights`` it also gets, of each thing told, key -> (shot marker, aim as told, hp).
         """
         found = []
+        fall = "fall" in self._caps
         for thing in (*sight.things, *sight.deployables):
+            if thing.z is not None and not fall:  # only a program with the word sees a fall
+                continue
             kind = self._kind(thing.kind)
             at = _place(sight, origin, thing.x, thing.y)
             if kind is not None and at is not None and math.isfinite(thing.angle):
@@ -441,8 +449,10 @@ class Window:
         found.sort(key=lambda item: item[:2])
         out = {}
         for _, _, thing, kind, (px, py) in found[:MAX_THINGS]:
-            out[thing.key] = (kind, f"{_num(px, _POS_MOST)} {_num(py, _POS_MOST)} "
-                              f"{_angle(thing.angle)}")  # fmt: skip
+            where = f"{_num(px, _POS_MOST)} {_num(py, _POS_MOST)} {_angle(thing.angle)}"
+            if fall and thing.z is not None and math.isfinite(thing.z):
+                where += f" {_units(thing.z, *_FALL_THING)}"
+            out[thing.key] = (kind, where)
             if fights is not None:
                 aim = thing.aim
                 if aim is None or not math.isfinite(aim):
@@ -725,9 +735,17 @@ def _grounded(line: str) -> str:
     return f"shaft {px} {py} 0"
 
 
-def _cam(sight: Sight, origin: tuple[int, int]) -> str:
+def _units(metres: float, least: int, most: int) -> int:
+    """A height in metres as the program's whole units, within its limits."""
+    return min(max(round(metres * _UNITS_M), least), most)
+
+
+def _cam(sight: Sight, origin: tuple[int, int], fall: bool = False) -> str:
     px, py = sight.x - origin[0], GRID - (sight.y - origin[1])
-    return f"{_num(px, _POS_MOST)} {_num(py, _POS_MOST)} {_angle(sight.angle)}"
+    text = f"{_num(px, _POS_MOST)} {_num(py, _POS_MOST)} {_angle(sight.angle)}"
+    if fall and sight.feet is not None and math.isfinite(sight.feet):
+        text += f" {_units(sight.feet, -_FALL_CAM, _FALL_CAM)}"
+    return text
 
 
 # --- the process --------------------------------------------------------------------------------
