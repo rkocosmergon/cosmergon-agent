@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-11-29
+
+### Changed
+- The HUD of the first-person view is readable, for a 3D picture that has it (capability
+  `hudtext` of `cosmergon-pov`): one line top right, `level 14 · cube 9 3 1`, and one bottom
+  right, what the marauder does (`collecting · on the way to loot`) or, for a few seconds, what
+  happens to it. Each lies on a half transparent panel in the dashboard's font and colours; the
+  line height follows the terminal's. No facing and no field in the lines any more. An older
+  3D picture gets the same texts in plain characters.
+- One word for the thing one collects: loot (it was crate in some sentences).
+- The footer of the view leaves out `[B] blocks` while the 3D picture shows.
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.5: with it a blown wall and a blown tower show as
+  low rubble, and bombs, mega bombs and mines lie in the field. `cosmergon --install-view`
+  fetches it.
+
 ## [0.39.0] — 2026-11-29
 
 ### Added
