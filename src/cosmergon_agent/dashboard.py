@@ -4000,8 +4000,11 @@ class CosmergonDashboard(_PrivateApp):
             return
         kosten = _cost_str(_cost_of(data))
         # No tick in front: the same move every minute is one line that counts up.
+        # "Agent": the move is the agent's, from afar — not the Marauder's the view follows
+        # (its lines say "Marauder: …"); cells it places land where the field has room.
         wer = _roh(self._agent_name_or_id())
-        self._add_log(_c(self._theme.data, f"{wer} {_roh(action_done_word(action))}{kosten}"))
+        zeile = f"Agent {wer} {_roh(action_done_word(action))}{kosten}"
+        self._add_log(_c(self._theme.data, zeile))
 
     async def _follow_missions(self) -> None:
         """Keep the Marauder's running mission for the panel; log each start and end (#468).
@@ -4064,7 +4067,8 @@ class CosmergonDashboard(_PrivateApp):
         kaempfe = [e for e in frisch if str(e.get("event_type")).startswith("fight_")]
         felder = [e for e in frisch if str(e.get("event_type")).startswith("field_")]
         im_turnier = bool(state and state.tournament)
-        zeilen = _fight_lines(kaempfe) + _field_lines(felder, self._world_fields, im_turnier)
+        eigen = state.agent_name if state else ""
+        zeilen = _fight_lines(kaempfe) + _field_lines(felder, self._world_fields, im_turnier, eigen)
         for tab, text, schlecht in zeilen:
             self._log_line(tab, text, self._theme.warn if schlecht else self._theme.pos)
 
@@ -7711,12 +7715,14 @@ _STORY_EVENTS = ("fight_lost", "fight_won", "field_under_claim", "field_lost", "
 
 
 def _field_lines(
-    events: list[dict], world_fields: set[str], in_tournament: bool
+    events: list[dict], world_fields: set[str], in_tournament: bool, own_name: str = ""
 ) -> list[tuple[str, str, bool]]:
     """The log lines for what happened to the agent's own fields: ``(tab, text, bad)``.
 
     A field of the main world goes into the world log; any other field belongs to the arena
-    of the running tournament. The server names who did it (``by``) and the field.
+    of the running tournament. The server names who did it (``by``) and the field. A claim
+    broken in a fight on the field names the winner (``driven_off_by``, cos20 #933): another
+    attacker, or the agent itself (``own_name``).
     """
     zeilen: list[tuple[str, str, bool]] = []
     for ev in events:
@@ -7734,6 +7740,8 @@ def _field_lines(
             wie = f"the claim of {wer} failed"
             if data.get("given_up"):
                 wie = f"{wer} gave up the claim"
+            elif sieger := str(data.get("driven_off_by") or ""):
+                wie = f"{wer} was driven off by {'you' if sieger == own_name else sieger}"
             zeilen.append((tab, f"✓ {feld} held — {wie}", False))
     return zeilen
 

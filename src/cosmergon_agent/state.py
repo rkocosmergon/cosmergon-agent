@@ -163,6 +163,12 @@ class Field:
     entity_type: str | None = None
     reife_score: int = 0
     permeability_state: str = "incubating"
+    # cos20 #624: someone holds a claim on this field; the field is lost at ``claim_ends_tick``
+    # unless the claim breaks first (a defender on the field, ``defend_field``).
+    under_claim: bool = False
+    claim_ends_tick: int | None = None
+    # cos20 #624: number of holes in this field (what ``heal_holes`` would heal).
+    hole_count: int = 0
 
 
 @dataclass(frozen=True)

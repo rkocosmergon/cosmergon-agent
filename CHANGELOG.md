@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-11-29
+
+### Added
+- `Field.under_claim`, `Field.claim_ends_tick` and `Field.hole_count`: the state's facts about
+  a claim on a field of yours and its holes now reach the typed state; before, they were
+  dropped on reading, and a decider could not react to a siege (cos20 #624).
+- The first-person view shows shots, hits and falling bodies (capabilities `fight` and `fall`
+  of `cosmergon-pov`), and breaches, stumps, bombs, holes and the levels below (cos20 #831,
+  #923).
+
+### Changed
+- The dashboard log says who acts: a move of the agent reads `Agent <name> placed cells`, next
+  to the lines of its body (`Marauder: …`). The agent places cells on its field from afar; the
+  first-person view follows the body (cos20 #624).
+- A claim that breaks in a fight on your field names who drove the claimer off:
+  `✓ your field … held — X was driven off by Y`, or `by you` (cos20 #933).
+
 ## [0.37.4] — 2026-11-27
 
 ### Fixed
