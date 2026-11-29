@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 from cosmergon_agent import pov_place
 
 if TYPE_CHECKING:
-    from cosmergon_agent.scope import Sight, SightLevel, SightWorld
+    from cosmergon_agent.scope import Sight, SightLevel, SightThing, SightWorld
 
 GRID = 48  # squares on a side of the program's window
 MARGIN = 22  # squares: ceil(scope._FAR) = 22, how far a look reaches (the test compares both)
@@ -67,7 +67,9 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # for the levels under the camera's, k = 1..16; only together with ``hole``), ``fight``
 # (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831) and
 # ``fall`` (a last number on ``cam`` and ``thing``: the height of the feet over the floor of the
-# level shown, in units; the camera changes level when the eye sinks under the floor; #923 V6).
+# level shown, in units; the camera changes level when the eye sinks under the floor; #923 V6) and
+# ``hud`` (``hud do|on|where|say <text>``: what the followed body does, where, and one sentence
+# of what happens to it; at most 40 printable ASCII characters each; cos20 #799).
 CAPABILITIES = frozenset(
     {
         "own",
@@ -84,6 +86,7 @@ CAPABILITIES = frozenset(
         "below",
         "fight",
         "fall",
+        "hud",
     }
 )
 _BUNKS = 16  # bunks on a wall of the rim
@@ -299,8 +302,11 @@ class Window:
     what was sent (lines were lost), so that the next ``update`` sends everything anew.
     """
 
-    def __init__(self, caps: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self, caps: frozenset[str] = frozenset(), clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self._caps = caps  # what the program can beyond the first protocol (``capabilities``)
+        self.hud = Hud(clock)  # only asked for by a program with the word ``hud``
         self._origin: tuple[int, int] | None = None  # field square at the window's west, south
         self._rows: list[str] = []
         self._ids: dict[object, int] = {}
@@ -321,6 +327,7 @@ class Window:
         self._origin = None
         self._text, self._cam, self._shaft = {}, "", ""
         self._fought = {}
+        self.hud.reset()
         self._world.forget()
         self._wipe |= set(self._levels)
         self._levels, self._on = {}, None
@@ -345,6 +352,7 @@ class Window:
         lines += _all_rows(rows) if full else _changed_rows(self._rows, rows)
         lines += self._thing_lines(things, full)
         lines += self._fight_lines(fights) if "fight" in self._caps else []
+        lines += self.hud.lines(sight) if "hud" in self._caps else []
         lines += self._below_lines(sight, origin, rows, full)
         lines += self._shaft_lines(sight, origin, full) if ring and "shaft" in self._caps else []
         cam = f"cam {_cam(sight, origin, 'fall' in self._caps)}"
@@ -748,6 +756,182 @@ def _cam(sight: Sight, origin: tuple[int, int], fall: bool = False) -> str:
     return text
 
 
+# --- the first-person HUD (cos20 #799) ----------------------------------------------------------
+
+_HUD_MOST = 40  # characters of a HUD text, the program's limit
+_SAY_EVERY = 1.0  # seconds between two sentences
+_HOLD = 1.5  # seconds a sentence about a moment (a hit, a shot) stays a candidate
+_NAME_MOST = 16
+_NAME_KEEP = re.compile(r"[^A-Za-z0-9-]")
+_ASCII_KEEP = re.compile(r"[^\x20-\x7e]")
+_LOOT_NEAR = 4.0  # cells: loot nearer than this is "on the ground"
+_AIM_ARC = 0.35  # radians: how far off a body's aim may be to count as "at" a thing
+_CLOSER = 0.05  # cells a thing must come nearer between two updates to be "coming closer"
+_COMPASS = ("E", "NE", "N", "NW", "W", "SW", "S", "SE")
+_Said = tuple[object, int, str]  # (situation key, rank: the plan's order with the fall first, text)
+
+
+def hud_text(text: str) -> str:
+    """A HUD text as the program takes it: printable ASCII, at most 40 characters."""
+    return _ASCII_KEEP.sub("", text)[:_HUD_MOST]
+
+
+def _who(thing: SightThing | None) -> str:
+    """``Name`` (letters, digits, hyphen, 16 at most), else ``A marauder`` / ``A monster``."""
+    name = _NAME_KEEP.sub("", thing.name)[:_NAME_MOST] if thing is not None else ""
+    if name:
+        return name
+    return "A monster" if thing is not None and thing.kind == "monster" else "A marauder"
+
+
+def _compass(angle: float) -> str:
+    """The view angle (radians, 0 = east, counter-clockwise, y north) as a compass point."""
+    return _COMPASS[int(((math.degrees(angle) % 360.0) + 22.5) // 45) % 8]
+
+
+class Hud:
+    """The four HUD lines of one program: what changed since the last update, rate-limited."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self.activity: tuple[str, str] | None = None  # (do, on) of the running mission
+        self._told: dict[str, str] = {}  # element -> text last sent
+        self._known: dict[object, float] | None = None  # key -> distance to me, update before
+        self._hero: tuple[int, float | None] | None = None  # (shot, hp) of me, update before
+        self._shots: dict[object, int] = {}
+        self._held: dict[object, tuple[int, str, float]] = {}  # key -> (rank, sentence, until)
+        self._last_key: object = None
+        self._last_at = -_SAY_EVERY
+        self._hits = 0
+
+    def reset(self) -> None:
+        """Lines were lost: say the three standing lines anew (the sentence is of the moment)."""
+        self._told = {}
+
+    def lines(self, sight: Sight) -> list[str]:
+        out = []
+        hero = sight.hero
+        for element, text in (
+            ("do", self._do(hero)),
+            ("on", self._on(hero)),
+            ("where", self._where(sight)),
+        ):
+            text = hud_text(text)
+            if self._told.get(element, "") != text:
+                self._told[element] = text
+                out.append(f"hud {element} {text}".rstrip())
+        said = self._say(sight)
+        if said is not None:
+            out.append(f"hud say {hud_text(said)}".rstrip())
+        return out
+
+    def _do(self, hero: SightThing | None) -> str:
+        if hero is None:
+            return ""
+        if hero.kind == "corpse":
+            return "DOWN"
+        if hero.z is not None:
+            return "FALLING"
+        return self.activity[0] if self.activity else "RESTING IN THE BERTH"
+
+    def _on(self, hero: SightThing | None) -> str:
+        if hero is None or hero.kind == "corpse" or hero.z is not None or not self.activity:
+            return ""
+        return self.activity[1]
+
+    @staticmethod
+    def _where(sight: Sight) -> str:
+        world = sight.world
+        if world is None:
+            return ""
+        text = f"LEVEL {world.level} - {_compass(sight.angle)}"
+        if world.cube is not None:
+            text += " - CUBE {} {} {}".format(*world.cube)
+        return text
+
+    def _say(self, sight: Sight) -> str | None:
+        """The sentence to send now, or ``None``."""
+        now = self._clock()
+        hero = sight.hero
+        if hero is None:
+            return None
+        for key, rank, text in self._situations(sight, hero):
+            self._held[key] = (rank, text, now + _HOLD)
+        self._held = {k: v for k, v in self._held.items() if v[2] > now}
+        if not self._held:
+            self._last_key = None
+            return None
+        key = min(self._held, key=lambda k: (self._held[k][0], repr(k)))
+        if key == self._last_key or now - self._last_at < _SAY_EVERY:
+            return None
+        self._last_key, self._last_at = key, now
+        return self._held[key][1]
+
+    def _situations(self, sight: Sight, hero: SightThing) -> list[_Said]:
+        """What is the case in this update, from the one before; ranks as the plan's list."""
+        me = hero.key
+        found: list[_Said] = []
+        others = [t for t in sight.things if t.kind in ("marauder", "monster") and t.key != me]
+        by_key = {t.key: t for t in others}
+        near = {t.key: math.hypot(t.x - sight.x, t.y - sight.y) for t in others}
+        old_near, old_shots, old_hero = self._known, self._shots, self._hero
+        self._known, self._shots = near, {t.key: t.shot for t in others}
+        self._hero = (hero.shot, hero.hp)
+
+        def rose(t: SightThing) -> bool:
+            return t.key in old_shots and t.shot > old_shots[t.key]
+
+        if hero.z is not None:
+            found.append(("fall", 0, "The floor is gone. I fall."))
+        if old_hero is not None and hero.hp is not None and old_hero[1] is not None:
+            if hero.hp < old_hero[1]:
+                self._hits += 1
+                found.append((("hit", self._hits), 1, "I am hit."))
+        chasers = [t for t in others if t.ziel == me]
+        for t in chasers:
+            if rose(t):
+                found.append((("attacks", t.key), 2, f"{_who(t)} attacks me."))
+        if hero.flee:
+            found.append(("run", 3, "I run."))
+        if old_hero is not None and hero.shot > old_hero[0]:
+            aim = hero.aim if hero.aim is not None else hero.angle
+            for t in chasers:
+                off = math.atan2(t.y - sight.y, t.x - sight.x) - aim
+                if abs((off + math.pi) % (2 * math.pi) - math.pi) < _AIM_ARC:
+                    found.append(("back", 4, "I fight back."))
+                    break
+        for t in others:
+            target = by_key.get(t.ziel) if t.ziel is not None else None
+            if target is None or not rose(t) or t.kind == target.kind == "monster":
+                continue
+            key = ("fights", t.key, target.key)
+            if "monster" in (t.kind, target.kind):
+                human = target if t.kind == "monster" else t
+                found.append((key, 5, f"{_who(human)} fights a monster."))
+            else:
+                found.append((key, 5, f"{_who(t)} fights {_who(target)}."))
+        for t in chasers:
+            if t.kind == "monster":
+                found.append((("seen", t.key), 6, "A monster has seen me."))
+            else:
+                found.append((("coming", t.key), 7, f"{_who(t)} is coming for me."))
+        if old_near is not None:
+            for t in others:
+                old = old_near.get(t.key)
+                if t.ziel == me:
+                    continue
+                if old is None and t.kind == "monster":
+                    found.append((("ahead", t.key), 6, "A monster ahead. It has not seen me."))
+                elif old is not None and near[t.key] < old - _CLOSER:
+                    found.append((("closer", t.key), 7, f"{_who(t)} is coming closer."))
+        if any(
+            t.kind == "loot" and math.hypot(t.x - sight.x, t.y - sight.y) <= _LOOT_NEAR
+            for t in sight.things
+        ):
+            found.append(("loot", 9, "Loot on the ground."))
+        return found
+
+
 # --- the process --------------------------------------------------------------------------------
 
 
@@ -878,6 +1062,10 @@ class Bridge:
         if proc.poll() is not None:
             self._ended = True
         return not self._ended
+
+    def set_activity(self, do: str | None, on: str = "") -> None:
+        """What the followed body does, for ``hud do`` / ``hud on`` (``None``: no mission)."""
+        self.window.hud.activity = (do, on) if do else None
 
     def push(self, sight: Sight | None) -> None:
         """Send what changed since the last push (everything after a drop)."""

@@ -6262,6 +6262,11 @@ class CosmergonDashboard(_PrivateApp):
         if bridge is None:
             return
         view.fall = "fall" in bridge.caps  # the camera shows a fall to a program that has it
+        mission = self._mission  # what the Marauder does, for the program's HUD (cos20 #799)
+        bridge.set_activity(
+            _mission_zeile(mission).replace(" — ", " - ") if mission else None,
+            mission_goal_text(mission) if mission else "",
+        )
         try:
             bridge.push(view.sight())
         except Exception:  # the picture is a courtesy, never a crash here

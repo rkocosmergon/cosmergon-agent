@@ -346,6 +346,12 @@ class SightThing:
     # Metres of the feet over the floor of the level shown while the body falls through holes
     # (negative: below it, on its way down); ``None`` for a body that stands (cos20 #923 V6).
     z: float | None = None
+    # The first-person HUD (cos20 #799): the KEY of the thing this one chases or attacks (as ``key``
+    # of a thing here, so the followed body's own key when it chases the one we look through), and
+    # whether it runs a flee order in a fight. ``name`` is the body's name when the stream has one.
+    ziel: Any | None = None
+    flee: bool = False
+    name: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -403,6 +409,10 @@ class Sight:
     # Metres of the camera body's feet over the floor of the shown level while it falls,
     # ``None`` while it stands (only a ``Live`` with ``fall`` set says it; cos20 #923 V6).
     feet: float | None = None
+    # The body the camera looks through, as the stream's last report says it (``key``, ``kind``
+    # ``corpse`` while it is down, ``shot``, ``hp``, ``flee``, ``ziel``); ``None`` where there is
+    # none (a camera without a body). Its ``key`` is what another thing's ``ziel`` names to say "me".
+    hero: SightThing | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -415,6 +425,22 @@ class _Being:
     y: float
     angle: float
     downed: bool
+
+
+def _hud_of(body: dict[str, Any], ids: dict[str, Any]) -> tuple[Any, bool, str]:
+    """(key of whom the body chases, flees, name) of a stream body (cos20 #799 HUD).
+
+    ``ziel`` is an entity id of the stream; ``ids`` maps ids as text to the ids the things are
+    keyed by, so the key is the same form as ``("m", id)``. An id not in the report stays ``None``.
+    """
+    ziel = body.get("ziel")
+    known = ids.get(str(ziel)) if ziel is not None else None
+    name = body.get("name")
+    return (
+        None if known is None else ("m", known),
+        body.get("flee") is True,
+        name if isinstance(name, str) else "",
+    )
 
 
 def _fight_of(body: dict[str, Any]) -> tuple[int, float | None, float | None]:
@@ -449,6 +475,8 @@ class Pov:
         self.traits: dict[Any, tuple[str, bool]] = {}  # id -> (sight kind, down) of the report
         self.fights: dict[Any, tuple[int, float | None, float | None]] = {}  # id -> _fight_of
         self.heights: dict[Any, float] = {}  # id -> metres over the floor of a body that falls
+        # id -> (key of whom it chases or None, flees, name): the HUD's part of the report
+        self.hud: dict[Any, tuple[Any, bool, str]] = {}
         self.step_no = 0
         self.tilt = 0.0  # the look up (below zero) or down, as a share of the picture's height
         self._turn = 0.0
@@ -472,6 +500,10 @@ class Pov:
     def _fight(self, key: Any) -> tuple[int, float | None, float | None]:
         return self.fights.get(key, (0, None, None))
 
+    def _hud(self, key: Any) -> dict[str, Any]:
+        ziel, flee, name = self.hud.get(key, (None, False, ""))
+        return {"ziel": ziel, "flee": flee, "name": name}
+
     def sight(self) -> Sight:
         """The field, the camera and the things now, for a reader outside (read only)."""
         marauders = self.field.marauders
@@ -482,11 +514,17 @@ class Pov:
             lying = own and key in self.down
             kind, angle = ("corpse", 0.0) if lying else ("marauder", m[2])
             z = self.heights.get(key)
-            things.append(SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key), z))
+            things.append(
+                SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key), z, **self._hud(key))
+            )
         for b in self.foes:
             kind, angle = ("corpse", 0.0) if b.downed else (b.kind, b.angle)
             z = self.heights.get(b.key)
-            things.append(SightThing(("m", b.key), kind, b.x, b.y, angle, *self._fight(b.key), z))
+            things.append(
+                SightThing(
+                    ("m", b.key), kind, b.x, b.y, angle, *self._fight(b.key), z, **self._hud(b.key)
+                )
+            )
         seen: dict[tuple[float, float], int] = {}
         for x, y in self.field.loot:  # a loot box never moves: its place is its identity
             seen[(x, y)] = n = seen.get((x, y), 0) + 1
@@ -1160,6 +1198,8 @@ class Live(Follow):
             for e in pair[1][1]
         }
         self.fights = {e["id"]: _fight_of(e) for e in pair[1][1]}
+        ids = {str(e["id"]): e["id"] for e in pair[1][1]}
+        self.hud = {e["id"]: _hud_of(e, ids) for e in pair[1][1]}
         self._zs = (zs[0], zs[1])
         return (pair[0][0], pair[0][2]), (pair[1][0], pair[1][2])
 
@@ -1176,8 +1216,18 @@ class Live(Follow):
             self.level_seen, self.field.side, None if own is None else own[:3], others
         )
         return dataclasses.replace(
-            seen, world=world, lift=self.lift, below=self._below, feet=self.feet
+            seen, world=world, lift=self.lift, below=self._below, feet=self.feet, hero=self._body()
         )
+
+    def _body(self) -> SightThing | None:
+        """The followed body for the first-person HUD: its fight, flight and chase, as reported."""
+        if not self.hero_id:
+            return None
+        kind = "corpse" if self.traits.get(self.hero_id, ("", False))[1] else "marauder"
+        return SightThing(
+            ("m", self.hero_id), kind, self.x, self.y, self.angle,
+            *self._fight(self.hero_id), self.feet, **self._hud(self.hero_id),
+        )  # fmt: skip
 
     def _below(self, k: int) -> SightLevel | None:
         """The level ``k`` under the one shown, read like it; ``None`` below the lowest level."""
