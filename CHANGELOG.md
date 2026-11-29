@@ -13,6 +13,8 @@
   #923).
 
 ### Changed
+- The 3D picture is fetched from `cosmergon-pov` v0.1.0-pre.3, which draws holes, the levels
+  below, shots, hits and falling bodies (cos20 #831, #923).
 - The dashboard log says who acts: a move of the agent reads `Agent <name> placed cells`, next
   to the lines of its body (`Marauder: …`). The agent places cells on its field from afar; the
   first-person view follows the body (cos20 #624).
