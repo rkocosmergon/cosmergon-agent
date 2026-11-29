@@ -82,7 +82,7 @@ _MISSION_WORDS = {
 _STEP_WORDS: dict[str, str | None] = {
     "traveling": "on the way",
     "recon_travel": "on the way",
-    "traveling_loot": "on the way to a crate",
+    "traveling_loot": "on the way to loot",
     "collecting_loot": "picking up",
     "collecting": "picking up",
     "retargeting": "nothing here, looking elsewhere",
@@ -112,7 +112,7 @@ _OUTCOME_WORDS = {
     "target_field_gone": "the field is gone",
     "deadline_exceeded": "ran out of time",
     "cancelled_by_owner": "",  # the status says it already
-    "no_box_mega_bomb": "no mega bomb crate left there",
+    "no_box_mega_bomb": "no mega bomb loot left there",
     "capture_cooldown_active": "someone else took it first; the field is protected for now",
     "duration_exceeded": "ran out of time",
     "no_more_spores": "nothing more to collect",
@@ -219,8 +219,18 @@ def mission_step_text(step: str | None) -> str | None:
     return base.replace("_", " ")
 
 
+def mission_hud_text(mission: dict) -> str:
+    """The running mission for the 3D view's HUD: ``siege · on the way``.
+
+    The step is the one ``mission_step_text`` gives; without one, only the mission's word.
+    """
+    word = mission_word(str(mission.get("mission_type") or "mission"))
+    step = mission_step_text(str(mission.get("current_step") or mission.get("status") or ""))
+    return f"{word} · {step}" if step else word
+
+
 def mission_goal_text(mission: dict) -> str:
-    """What a mission is after, from its parameters: ``a mega bomb crate, for a siege``,
+    """What a mission is after, from its parameters: ``mega bomb loot, for a siege``,
     ``field 47bd787f``. Empty when the parameters do not say."""
     roh = mission.get("params")
     params: dict = roh if isinstance(roh, dict) else {}
@@ -229,7 +239,7 @@ def mission_goal_text(mission: dict) -> str:
     kiste = params.get("kiste")
     if kiste:
         wozu = ", for a siege" if kiste == "mega_bomb" else ""
-        was = f"a {str(kiste).replace('_', ' ')} crate{wozu}"
+        was = f"{str(kiste).replace('_', ' ')} loot{wozu}"
         return f"{was} ({ort})" if ort else was
     return ort
 
@@ -239,7 +249,7 @@ def mission_outcome_text(outcome: str, what: str | None = None) -> str:
 
     A collecting mission reports ``collected=N``, optionally with a reason
     (``collected=3_duration_exceeded``) — that reads ``collected 3, ran out of time``.
-    With ``what`` (the kind of crate the mission was after) it names the piece:
+    With ``what`` (the kind of loot the mission was after) it names the piece:
     ``picked up 1 mega bomb``.
     An unknown outcome is returned as the server names it, with spaces for underscores.
     """

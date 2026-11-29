@@ -97,6 +97,7 @@ from cosmergon_agent.action import (
     action_word,
     error_text,
     mission_goal_text,
+    mission_hud_text,
     mission_outcome_text,
     mission_step_text,
     mission_word,
@@ -2951,6 +2952,7 @@ class ScopeView(Widget):
         self._rate = 0.0
         self._timer: Any = None
         self._extern = False
+        self.full = False  # the full-screen view: its footer names the keys differently
         self._hint: str | None = None  # how to get the 3D picture, while it is not installed
 
     @property
@@ -2963,6 +2965,13 @@ class ScopeView(Widget):
         if value != self._extern:
             self._extern = value
             self.refresh()
+
+    def footer(self) -> str:
+        """The keys under the frame; ``[B] blocks`` only while the characters draw the picture."""
+        blocks = "" if self._extern else r"  \[B] blocks"
+        if self.full:
+            return rf"\[N] next cam  \[J] another{blocks}  \[Y] close"
+        return rf"\[N] cam  \[J] other{blocks}  \[Y] place"
 
     def place_cells(self) -> tuple[int, int, int, int] | None:
         """The content area in terminal cells while this view is what the user sees, else None."""
@@ -3022,8 +3031,8 @@ class ScopeView(Widget):
             missing = _bridge.program_path() is None and _view_install.build_for_this_system()
             self._hint = f" · {_view_install.HINT}" if missing else ""
         self.border_title = f"EYES · {view.title()}{self._hint}"
-        if not getattr(self, "border_subtitle", ""):  # mypy cannot type Textual's reactive here
-            self.border_subtitle = r"\[N] cam  \[J] other  \[B] blocks  \[Y] place"
+        if getattr(self, "border_subtitle", "") != self.footer():  # set anew when the picture changes
+            self.border_subtitle = self.footer()
         self.refresh()
 
     def render_line(self, y: int) -> Strip:
@@ -3093,8 +3102,8 @@ class ScopeScreen(_Dialog):
 
     def compose(self) -> ComposeResult:
         view = ScopeView(self._source, self._theme, id="scope-full")
-        view.extern = self._extern
-        view.border_subtitle = r"\[N] next cam  \[J] another  \[B] blocks  \[Y] close"
+        view.extern, view.full = self._extern, True
+        view.border_subtitle = view.footer()
         yield view
 
     def on_key(self, event: Any) -> None:
@@ -6263,10 +6272,8 @@ class CosmergonDashboard(_PrivateApp):
             return
         view.fall = "fall" in bridge.caps  # the camera shows a fall to a program that has it
         mission = self._mission  # what the Marauder does, for the program's HUD (cos20 #799)
-        bridge.set_activity(
-            _mission_zeile(mission).replace(" — ", " - ") if mission else None,
-            mission_goal_text(mission) if mission else "",
-        )
+        bridge.set_activity(mission_hud_text(mission) if mission else None)
+        bridge.set_look(self._scope_rows(), (self._theme.data, self._theme.bg))
         try:
             bridge.push(view.sight())
         except Exception:  # the picture is a courtesy, never a crash here
@@ -6279,6 +6286,16 @@ class CosmergonDashboard(_PrivateApp):
     @staticmethod
     def _scope_extern_possible() -> bool:
         return _pov.cell_pixels(_pov.terminal_fd()) is not None and _pov.place_path() is not None
+
+    def _scope_rows(self) -> int | None:
+        """The lines of the view's area in the terminal (the area the window lies over)."""
+        try:
+            for view in self.screen.query(ScopeView):
+                if view.extern and (cells := view.place_cells()) is not None:
+                    return cells[3]
+        except Exception:  # not mounted: the HUD keeps its size
+            logger.debug("reading the view's lines failed", exc_info=True)
+        return None
 
     def _scope_report(self) -> None:
         """Write where the empty area lies: the displayed view's, or ``visible: false``."""
@@ -7653,8 +7670,8 @@ def _mission_wort(mission: dict) -> str:
 
 def _mission_zeile(mission: dict) -> str:
     """The running mission for the agent panel: ``siege — traveling``."""
-    schritt = str(mission.get("current_step") or mission.get("status") or "")
-    schritt = schritt.split(":", 1)[0].replace("_", " ")
+    roh = str(mission.get("current_step") or mission.get("status") or "")
+    schritt = mission_step_text(roh) or ""
     return f"{_mission_wort(mission)} — {schritt}" if schritt else _mission_wort(mission)
 
 

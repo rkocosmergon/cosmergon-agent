@@ -68,8 +68,10 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831) and
 # ``fall`` (a last number on ``cam`` and ``thing``: the height of the feet over the floor of the
 # level shown, in units; the camera changes level when the eye sinks under the floor; #923 V6) and
-# ``hud`` (``hud do|on|where|say <text>``: what the followed body does, where, and one sentence
-# of what happens to it; at most 40 printable ASCII characters each; cos20 #799).
+# ``hud`` (``hud do|where|say <text>``: what the followed body does, where, and one sentence
+# of what happens to it; at most 40 printable ASCII characters each; cos20 #799) and ``hudtext``
+# (the program takes UTF-8 with ``·`` and ``—`` as well, draws the case as sent, and knows
+# ``hud rows <n>`` (the lines of the view's area in the terminal) and ``hud colours <text> <fill>``).
 CAPABILITIES = frozenset(
     {
         "own",
@@ -87,6 +89,7 @@ CAPABILITIES = frozenset(
         "fight",
         "fall",
         "hud",
+        "hudtext",
     }
 )
 _BUNKS = 16  # bunks on a wall of the rim
@@ -306,7 +309,7 @@ class Window:
         self, caps: frozenset[str] = frozenset(), clock: Callable[[], float] = time.monotonic
     ) -> None:
         self._caps = caps  # what the program can beyond the first protocol (``capabilities``)
-        self.hud = Hud(clock)  # only asked for by a program with the word ``hud``
+        self.hud = Hud(clock, "hudtext" in caps)  # only asked for by a program with ``hud``
         self._origin: tuple[int, int] | None = None  # field square at the window's west, south
         self._rows: list[str] = []
         self._ids: dict[object, int] = {}
@@ -764,16 +767,22 @@ _HOLD = 1.5  # seconds a sentence about a moment (a hit, a shot) stays a candida
 _NAME_MOST = 16
 _NAME_KEEP = re.compile(r"[^A-Za-z0-9-]")
 _ASCII_KEEP = re.compile(r"[^\x20-\x7e]")
+_TEXT_KEEP = re.compile(r"[^\x20-\x7e\u00b7\u2014]")  # printable ASCII, ``·`` and ``—``
+_PLAIN = str.maketrans({"\u00b7": "-", "\u2014": "-"})  # what a program without ``hudtext`` gets
+_HEX6 = re.compile(r"^#[0-9a-fA-F]{6}$")
+_ROWS = (4, 200)  # the lines of the area the program takes
 _LOOT_NEAR = 4.0  # cells: loot nearer than this is "on the ground"
 _AIM_ARC = 0.35  # radians: how far off a body's aim may be to count as "at" a thing
 _CLOSER = 0.05  # cells a thing must come nearer between two updates to be "coming closer"
-_COMPASS = ("E", "NE", "N", "NW", "W", "SW", "S", "SE")
 _Said = tuple[object, int, str]  # (situation key, rank: the plan's order with the fall first, text)
 
 
-def hud_text(text: str) -> str:
-    """A HUD text as the program takes it: printable ASCII, at most 40 characters."""
-    return _ASCII_KEEP.sub("", text)[:_HUD_MOST]
+def hud_text(text: str, utf8: bool = True) -> str:
+    """A HUD text as the program takes it: printable ASCII plus ``·`` and ``—``, at most 40
+    characters. ``utf8`` False (a program without ``hudtext``): the two become ``-``."""
+    if utf8:
+        return _TEXT_KEEP.sub("", text)[:_HUD_MOST]
+    return _ASCII_KEEP.sub("", text.translate(_PLAIN))[:_HUD_MOST]
 
 
 def _who(thing: SightThing | None) -> str:
@@ -784,17 +793,15 @@ def _who(thing: SightThing | None) -> str:
     return "A monster" if thing is not None and thing.kind == "monster" else "A marauder"
 
 
-def _compass(angle: float) -> str:
-    """The view angle (radians, 0 = east, counter-clockwise, y north) as a compass point."""
-    return _COMPASS[int(((math.degrees(angle) % 360.0) + 22.5) // 45) % 8]
-
-
 class Hud:
     """The four HUD lines of one program: what changed since the last update, rate-limited."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, utf8: bool = False) -> None:
         self._clock = clock
-        self.activity: tuple[str, str] | None = None  # (do, on) of the running mission
+        self._utf8 = utf8  # the program has ``hudtext``: ``·``/``—`` as they are, rows, colours
+        self.activity: str | None = None  # what the running mission says (``siege · on the way``)
+        self.rows: int | None = None  # lines of the view's area in the terminal, once known
+        self.colours: tuple[str, str] | None = None  # (text, fill) as ``rrggbb``, once known
         self._told: dict[str, str] = {}  # element -> text last sent
         self._known: dict[object, float] | None = None  # key -> distance to me, update before
         self._hero: tuple[int, float | None] | None = None  # (shot, hp) of me, update before
@@ -805,48 +812,56 @@ class Hud:
         self._hits = 0
 
     def reset(self) -> None:
-        """Lines were lost: say the three standing lines anew (the sentence is of the moment)."""
+        """Lines were lost: say the standing lines anew (the sentence is of the moment)."""
         self._told = {}
 
     def lines(self, sight: Sight) -> list[str]:
         out = []
         hero = sight.hero
-        for element, text in (
-            ("do", self._do(hero)),
-            ("on", self._on(hero)),
-            ("where", self._where(sight)),
-        ):
-            text = hud_text(text)
+        for element, text in (("do", self._do(hero)), ("where", self._where(sight))):
+            text = hud_text(text, self._utf8)
             if self._told.get(element, "") != text:
                 self._told[element] = text
                 out.append(f"hud {element} {text}".rstrip())
+        if self._utf8:
+            out += self._look()
         said = self._say(sight)
         if said is not None:
-            out.append(f"hud say {hud_text(said)}".rstrip())
+            out.append(f"hud say {hud_text(said, self._utf8)}".rstrip())
+        return out
+
+    def _look(self) -> list[str]:
+        """``hud rows`` and ``hud colours``, each only when it changed."""
+        out = []
+        rows = self.rows
+        if rows is not None and _ROWS[0] <= rows <= _ROWS[1]:
+            if self._told.get("rows") != str(rows):
+                self._told["rows"] = str(rows)
+                out.append(f"hud rows {rows}")
+        if self.colours is not None:
+            text = " ".join(self.colours)
+            if self._told.get("colours") != text:
+                self._told["colours"] = text
+                out.append(f"hud colours {text}")
         return out
 
     def _do(self, hero: SightThing | None) -> str:
         if hero is None:
             return ""
         if hero.kind == "corpse":
-            return "DOWN"
+            return "down"
         if hero.z is not None:
-            return "FALLING"
-        return self.activity[0] if self.activity else "RESTING IN THE BERTH"
-
-    def _on(self, hero: SightThing | None) -> str:
-        if hero is None or hero.kind == "corpse" or hero.z is not None or not self.activity:
-            return ""
-        return self.activity[1]
+            return "falling"
+        return self.activity or "resting in the berth"
 
     @staticmethod
     def _where(sight: Sight) -> str:
         world = sight.world
         if world is None:
             return ""
-        text = f"LEVEL {world.level} - {_compass(sight.angle)}"
+        text = f"level {world.level}"
         if world.cube is not None:
-            text += " - CUBE {} {} {}".format(*world.cube)
+            text += " \u00b7 cube {} {} {}".format(*world.cube)
         return text
 
     def _say(self, sight: Sight) -> str | None:
@@ -935,11 +950,16 @@ class Hud:
 # --- the process --------------------------------------------------------------------------------
 
 
+def _line_bytes(line: str) -> bytes:
+    """A line as UTF-8, at most ``_LINE_MOST`` bytes, cut so that no character is split."""
+    return line.encode("utf-8")[:_LINE_MOST].decode("utf-8", "ignore").encode("utf-8")
+
+
 def _chunks(lines: Sequence[str]) -> Iterator[bytes]:
     """The lines as pieces of whole lines, each up to ``PIPE_BUF`` bytes."""
     piece = b""
     for line in lines:
-        data = line.encode("ascii", "replace")[:_LINE_MOST] + b"\n"
+        data = _line_bytes(line) + b"\n"
         if piece and len(piece) + len(data) > _PIPE_BUF:
             yield piece
             piece = b""
@@ -1063,9 +1083,17 @@ class Bridge:
             self._ended = True
         return not self._ended
 
-    def set_activity(self, do: str | None, on: str = "") -> None:
-        """What the followed body does, for ``hud do`` / ``hud on`` (``None``: no mission)."""
-        self.window.hud.activity = (do, on) if do else None
+    def set_activity(self, do: str | None) -> None:
+        """What the followed body does, for ``hud do`` (``None``: no mission)."""
+        self.window.hud.activity = do or None
+
+    def set_look(self, rows: int | None, colours: tuple[str, str] | None) -> None:
+        """The lines of the view's area and the colours (``#rrggbb``: text, fill) for the HUD;
+        only a program with ``hudtext`` is told. ``colours`` is dropped unless both are hex."""
+        hud = self.window.hud
+        hud.rows = rows
+        ok = colours is not None and all(_HEX6.match(c) for c in colours)
+        hud.colours = (colours[0][1:].lower(), colours[1][1:].lower()) if colours and ok else None
 
     def push(self, sight: Sight | None) -> None:
         """Send what changed since the last push (everything after a drop)."""

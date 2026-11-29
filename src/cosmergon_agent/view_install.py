@@ -63,6 +63,7 @@ POV_FILES = {  # file in the archive's folder -> mode
     "cosmergon.wad": 0o644,
     "LICENSE": 0o644,
     "LICENSE-SDL2.txt": 0o644,
+    "LICENSE-JetBrainsMono.txt": 0o644,
     "SOURCE.txt": 0o644,
 }
 FREEDOOM_VERSION = "0.13.0"
