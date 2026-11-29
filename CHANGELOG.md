@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-11-29
+
+### Added
+- A HUD in the first-person view, for a 3D picture that has it (capability `hud` of
+  `cosmergon-pov`): top left what the marauder does (its mission, or resting, falling, down),
+  top right level, facing and cube, and at the bottom one sentence of what happens to it, gone
+  after a few seconds: the floor gives way, it is hit, who attacks it, it runs, it fights back,
+  a fight in sight, a monster that has or has not seen it, who comes for it or comes closer,
+  loot. The sentences rest on what the world reports (the stream's `ziel` and `flee`), never on
+  a guess. Key H in the picture hides the HUD (cos20 #799).
+
+### Changed
+- The 3D picture is fetched from `cosmergon-pov` v0.1.0-pre.4, which draws the HUD
+  (cos20 #799). A picture installed already stays; `cosmergon --install-view` fetches the new one.
+
 ## [0.38.0] — 2026-11-29
 
 ### Added
