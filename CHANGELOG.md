@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.2] — 2026-11-30
+
+### Fixed
+- Following a random marauder, the HUD no longer says "resting in the berth"; only what the
+  picture shows ("down", "falling") is said about a stranger.
+
 ## [0.40.1] — 2026-11-30
 
 ### Changed

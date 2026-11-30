@@ -800,6 +800,7 @@ class Hud:
         self._clock = clock
         self._utf8 = utf8  # the program has ``hudtext``: ``·``/``—`` as they are, rows, colours
         self.activity: str | None = None  # what the running mission says (``siege · on the way``)
+        self.own: bool = True  # the camera follows the own Marauder (a stranger's mission is unknown)
         self.rows: int | None = None  # lines of the view's area in the terminal, once known
         self.colours: tuple[str, str] | None = None  # (text, fill) as ``rrggbb``, once known
         self._told: dict[str, str] = {}  # element -> text last sent
@@ -852,6 +853,8 @@ class Hud:
             return "down"
         if hero.z is not None:
             return "falling"
+        if not self.own:
+            return ""  # a stranger: nothing is claimed beyond what the picture shows
         return self.activity or "resting in the berth"
 
     @staticmethod
@@ -1083,9 +1086,15 @@ class Bridge:
             self._ended = True
         return not self._ended
 
-    def set_activity(self, do: str | None) -> None:
-        """What the followed body does, for ``hud do`` (``None``: no mission)."""
-        self.window.hud.activity = do or None
+    def set_activity(self, do: str | None, own: bool = True) -> None:
+        """What the followed body does, for ``hud do`` (``None``: no mission).
+
+        ``own``: the camera follows the own Marauder. For a stranger only what the picture shows
+        (``down``, ``falling``) is said, never ``resting in the berth``.
+        """
+        hud = self.window.hud
+        hud.activity = do or None
+        hud.own = own
 
     def set_look(self, rows: int | None, colours: tuple[str, str] | None) -> None:
         """The lines of the view's area and the colours (``#rrggbb``: text, fill) for the HUD;

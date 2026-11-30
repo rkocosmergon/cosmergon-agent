@@ -6275,7 +6275,7 @@ class CosmergonDashboard(_PrivateApp):
         # main body the mission belongs to; a stranger's mission is not known (random, flight).
         own = {str(b["id"]) for b in view.bodies if b.get("kind") == "main"}
         mission = self._mission if view.cam in own else None
-        bridge.set_activity(mission_hud_text(mission) if mission else None)
+        bridge.set_activity(mission_hud_text(mission) if mission else None, own=view.cam in own)
         bridge.set_look(self._scope_rows(), (self._theme.data, self._theme.bg))
         try:
             bridge.push(view.sight())
