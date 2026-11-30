@@ -33,6 +33,7 @@ from cosmergon_agent import _posture, pov_bridge
 from cosmergon_agent._posture import (  # what stands on a square
     CELL,
     DOOR,
+    DOOR_OPEN,
     EMPTY,
     HOLE,
     OWN,
@@ -219,6 +220,10 @@ class Field:
         # there, so that walking and looking are as before (cos20 #923, #969). Bombs and mines
         # lying about.
         self.marks: dict[tuple[int, int], int] = {}
+        # The doors of the standing walls (half-open rectangles) and whose bodies they let through:
+        # the owner of the field, known where the level has one zone (cos20 #969 T5).
+        self.doors: list[tuple[int, int, int, int]] = []
+        self.door_owner: str | None = None
         self.deployables: list[SightThing] = []
         self.grid = [[EMPTY] * side for _ in range(side)]
         for _ in range(side * side // 60):
@@ -255,6 +260,7 @@ class Field:
                 field._put(*_rect(wall.get("rect")), WALL)
                 field._put(*_rect(wall.get("door")), EMPTY)
                 field._mark(*_rect(wall.get("door")), DOOR)  # cos20 #969: drawn, not open ground
+                field.doors.append(_rect(wall.get("door")))
             else:
                 field._mark(*_rect(wall.get("rect")), RUBBLE)
         for tower in built.get("towers") or []:
@@ -262,6 +268,9 @@ class Field:
                 field._put(*_rect(tower.get("rect")), TOWER)
             else:
                 field._mark(*_rect(tower.get("rect")), TOWER_DOWN)
+        zones = level.get("zones") or []
+        if len(zones) == 1 and zones[0].get("owner_id"):  # several zones: the door's owner unknown
+            field.door_owner = str(zones[0]["owner_id"])
         for hole in level.get("holes") or []:
             field._mark(*_hole_rect(hole), HOLE)
         field.deployables = _deployables(level.get("deployables"))
@@ -481,6 +490,7 @@ class Pov:
         self.heights: dict[Any, float] = {}  # id -> metres over the floor of a body that falls
         # id -> (key of whom it chases or None, flees, name): the HUD's part of the report
         self.hud: dict[Any, tuple[Any, bool, str]] = {}
+        self.owners: dict[Any, str] = {}  # id -> the player whose body it is (the report's ``pid``)
         self.step_no = 0
         self.tilt = 0.0  # the look up (below zero) or down, as a share of the picture's height
         self._turn = 0.0
@@ -544,9 +554,20 @@ class Pov:
             self.y,
             self.angle,
             tuple(things),
-            shown=field.shown,
+            shown=_with_gates_down(field, self._touching(things)),
             deployables=tuple(field.deployables),
         )
+
+    def _touching(self, things: list[SightThing]) -> list[tuple[float, float]]:
+        """Where the standing bodies of the doors' owner are: only they open a gate (#969 T5)."""
+        owner = self.field.door_owner
+        if owner is None or not self.field.doors:
+            return []
+        return [
+            (t.x, t.y)
+            for t in things
+            if t.kind == "marauder" and self.owners.get(t.key[1]) == owner
+        ]
 
     def _free(self, off: float) -> float:
         """How far the way is free in a direction, in cells."""
@@ -1206,6 +1227,7 @@ class Live(Follow):
         self.fights = {e["id"]: _fight_of(e) for e in pair[1][1]}
         ids = {str(e["id"]): e["id"] for e in pair[1][1]}
         self.hud = {e["id"]: _hud_of(e, ids) for e in pair[1][1]}
+        self.owners = {e["id"]: str(e["pid"]) for e in pair[1][1] if e.get("pid")}
         self._zs = (zs[0], zs[1])
         return (pair[0][0], pair[0][2]), (pair[1][0], pair[1][2])
 
@@ -1469,6 +1491,34 @@ class Flight(Live):
             return 0
         upper = alive[: max(1, len(alive) // 5)]
         return random.choice(upper)[0]  # nosec B311 — which level to show, no secret
+
+
+_TOUCH = 1.0  # cells around a door within which a body's middle touches its gate (cos20 #969 T5)
+
+
+def _with_gates_down(field: Field, bodies: list[tuple[float, float]]) -> Callable[[int, int], int]:
+    """``field.shown``, with ``DOOR_OPEN`` on the squares of each door one of ``bodies`` touches.
+
+    A body of the owner that stands in a door or next to it (``_TOUCH``) lowers its gate; the
+    server lets only such bodies through, so a stranger before the door leaves it shut.
+    """
+    down = {
+        (x, y)
+        for x0, y0, x1, y1 in field.doors
+        if any(
+            x0 - _TOUCH <= bx < x1 + _TOUCH and y0 - _TOUCH <= by < y1 + _TOUCH for bx, by in bodies
+        )
+        for y in range(y0, y1)
+        for x in range(x0, x1)
+    }
+    if not down:
+        return field.shown
+
+    def shown(x: int, y: int) -> int:
+        kind = field.shown(x, y)
+        return DOOR_OPEN if kind == DOOR and (x, y) in down else kind
+
+    return shown
 
 
 def note_frame(note: str, width: int, height: int) -> list[tuple[str, str]]:

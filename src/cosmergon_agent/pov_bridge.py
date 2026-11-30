@@ -51,12 +51,19 @@ _NAMES = {
     "u": "tower_down",
     "H": "hole",
     "D": "door",
+    "d": "door_open",
 }
 _CHARS = {0: ".", 1: "#", 2: "#", 3: "=", 4: "T"}  # _posture: EMPTY, CELL, OWN, WALL, TOWER
 _CHARS_OWN = {**_CHARS, 2: "O"}  # for a program that knows its own kind of square
-# _posture: RUBBLE, TOWER_DOWN, HOLE, DOOR, each only for a program that has the word of the same
-# name
-_CHARS_WORD = {"rubble": {5: "r", 6: "u"}, "hole": {7: "H"}, "door": {8: "D"}}
+# _posture: RUBBLE, TOWER_DOWN, HOLE, DOOR, DOOR_OPEN, each only for a program that has the word of
+# the same name (``gate`` for DOOR_OPEN)
+# A door whose gate is down (9) is a ``D`` for a program that knows doors but not gates.
+_CHARS_WORD = {
+    "rubble": {5: "r", 6: "u"},
+    "hole": {7: "H"},
+    "door": {8: "D", 9: "D"},
+    "gate": {9: "d"},
+}
 _DEPLOYABLES = ("bomb", "mega_bomb", "mine")  # the kinds of thing ``deployable`` brings
 _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` k = 1..16)
 # What a program may be able to do beyond the first protocol, named in its ``capabilities`` file:
@@ -66,9 +73,11 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # square of the field's rim: ``R`` ring, ``K`` alcove, ``P`` shaftlo, ``Q`` shafthi in a row),
 # ``rubble`` (``r`` a wall blown up, ``u`` a tower blown up), ``deployable`` (the kinds ``bomb``,
 # ``mega_bomb`` and ``mine``), ``hole`` (``H`` a hole in the floor), ``door`` (``D`` the door in
-# the middle of a standing wall, cos20 #969) and ``below`` (``below k`` lines
-# for the levels under the camera's, k = 1..16; only together with ``hole``), ``fight``
-# (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit; cos20 #831) and
+# the middle of a standing wall, cos20 #969), ``gate`` (``d`` such a door while a body of the
+# field's owner touches it: its gate sinks into the floor, cos20 #969 T5) and ``below``
+# (``below k`` lines for the levels under the camera's, k = 1..16; only together with ``hole``),
+# ``fight`` (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit;
+# cos20 #831) and
 # ``fall`` (a last number on ``cam`` and ``thing``: the height of the feet over the floor of the
 # level shown, in units; the camera changes level when the eye sinks under the floor; #923 V6) and
 # ``hud`` (``hud do|where|say <text>``: what the followed body does, where, and one sentence
@@ -90,6 +99,7 @@ CAPABILITIES = frozenset(
         "deployable",
         "hole",
         "door",
+        "gate",
         "below",
         "fight",
         "fall",

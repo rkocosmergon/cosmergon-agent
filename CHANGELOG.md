@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-11-30
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.8. The gate of a door sinks into the floor while
+  a marauder of the field's owner touches it, and rises again when it has gone (capability
+  `gate`, row character `d`). Only the owner's bodies pass a door, and before they walked through
+  the bars. The owner is known where the level has one zone; on a field of several zones the
+  gate stays shut in the picture.
+
 ## [0.41.0] — 2026-11-30
 
 ### Changed

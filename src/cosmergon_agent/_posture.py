@@ -36,8 +36,9 @@ from typing import Any
 EMPTY, CELL, OWN, WALL, TOWER = 0, 1, 2, 3, 4
 # Squares that are drawn but never stop a body or a look (``Field.shown``, not ``Field.at``): a wall
 # blown up, a tower blown up (a stump), a hole in the floor (cos20 #923), the door in the middle of
-# a standing wall: open for the bodies of the field's owner, shut for all others (cos20 #969).
-RUBBLE, TOWER_DOWN, HOLE, DOOR = 5, 6, 7, 8
+# a standing wall: open for the bodies of the field's owner, shut for all others (cos20 #969), and
+# such a door while a body of the owner touches it: its gate is down (cos20 #969 T5).
+RUBBLE, TOWER_DOWN, HOLE, DOOR, DOOR_OPEN = 5, 6, 7, 8, 9
 CELL_M = 4.0  # a cell is 4 m (marauder.js CELL_SIZE); the stream speaks in metres
 
 # --- tension (own choices, tuned by eye; ``_TAU`` is the time the tension takes to ebb) --------
