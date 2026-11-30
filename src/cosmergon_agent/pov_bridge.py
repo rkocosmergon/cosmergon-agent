@@ -71,7 +71,8 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # ``hud`` (``hud do|where|say <text>``: what the followed body does, where, and one sentence
 # of what happens to it; at most 40 printable ASCII characters each; cos20 #799) and ``hudtext``
 # (the program takes UTF-8 with ``·`` and ``—`` as well, draws the case as sent, and knows
-# ``hud rows <n>`` (the lines of the view's area in the terminal) and ``hud colours <text> <fill>``).
+# ``hud rows <n>`` (the lines of the view's area in the terminal) and
+# ``hud colours <text> <fill>``).
 CAPABILITIES = frozenset(
     {
         "own",
@@ -800,7 +801,8 @@ class Hud:
         self._clock = clock
         self._utf8 = utf8  # the program has ``hudtext``: ``·``/``—`` as they are, rows, colours
         self.activity: str | None = None  # what the running mission says (``siege · on the way``)
-        self.own: bool = True  # the camera follows the own Marauder (a stranger's mission is unknown)
+        # the camera follows the own Marauder (a stranger's mission is unknown)
+        self.own: bool = True
         self.rows: int | None = None  # lines of the view's area in the terminal, once known
         self.colours: tuple[str, str] | None = None  # (text, fill) as ``rrggbb``, once known
         self._told: dict[str, str] = {}  # element -> text last sent
@@ -835,10 +837,13 @@ class Hud:
         """``hud rows`` and ``hud colours``, each only when it changed."""
         out = []
         rows = self.rows
-        if rows is not None and _ROWS[0] <= rows <= _ROWS[1]:
-            if self._told.get("rows") != str(rows):
-                self._told["rows"] = str(rows)
-                out.append(f"hud rows {rows}")
+        if (
+            rows is not None
+            and _ROWS[0] <= rows <= _ROWS[1]
+            and self._told.get("rows") != str(rows)
+        ):
+            self._told["rows"] = str(rows)
+            out.append(f"hud rows {rows}")
         if self.colours is not None:
             text = " ".join(self.colours)
             if self._told.get("colours") != text:
@@ -901,10 +906,14 @@ class Hud:
 
         if hero.z is not None:
             found.append(("fall", 0, "The floor is gone. I fall."))
-        if old_hero is not None and hero.hp is not None and old_hero[1] is not None:
-            if hero.hp < old_hero[1]:
-                self._hits += 1
-                found.append((("hit", self._hits), 1, "I am hit."))
+        if (
+            old_hero is not None
+            and hero.hp is not None
+            and old_hero[1] is not None
+            and hero.hp < old_hero[1]
+        ):
+            self._hits += 1
+            found.append((("hit", self._hits), 1, "I am hit."))
         chasers = [t for t in others if t.ziel == me]
         for t in chasers:
             if rose(t):

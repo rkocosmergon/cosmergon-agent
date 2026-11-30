@@ -411,7 +411,8 @@ class Sight:
     feet: float | None = None
     # The body the camera looks through, as the stream's last report says it (``key``, ``kind``
     # ``corpse`` while it is down, ``shot``, ``hp``, ``flee``, ``ziel``); ``None`` where there is
-    # none (a camera without a body). Its ``key`` is what another thing's ``ziel`` names to say "me".
+    # none (a camera without a body). Its ``key`` is what another thing's ``ziel`` names to
+    # say "me".
     hero: SightThing | None = None
 
 
@@ -515,7 +516,9 @@ class Pov:
             kind, angle = ("corpse", 0.0) if lying else ("marauder", m[2])
             z = self.heights.get(key)
             things.append(
-                SightThing(("m", key), kind, m[0], m[1], angle, *self._fight(key), z, **self._hud(key))
+                SightThing(
+                    ("m", key), kind, m[0], m[1], angle, *self._fight(key), z, **self._hud(key)
+                )
             )
         for b in self.foes:
             kind, angle = ("corpse", 0.0) if b.downed else (b.kind, b.angle)

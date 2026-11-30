@@ -3031,7 +3031,8 @@ class ScopeView(Widget):
             missing = _bridge.program_path() is None and _view_install.build_for_this_system()
             self._hint = f" · {_view_install.HINT}" if missing else ""
         self.border_title = f"EYES · {view.title()}{self._hint}"
-        if getattr(self, "border_subtitle", "") != self.footer():  # set anew when the picture changes
+        # set anew when the picture changes
+        if getattr(self, "border_subtitle", "") != self.footer():
             self.border_subtitle = self.footer()
         self.refresh()
 
