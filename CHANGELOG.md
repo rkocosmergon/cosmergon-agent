@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-11-30
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.7. The door in the middle of a standing wall is
+  drawn as a gate of bars (capability `door`, row character `D`): it opens only for the bodies
+  of the field's owner, and before it looked like open ground, like a breach. Rubble and the
+  stump of a tower are ragged heaps one sees from ten cells away instead of a flat strip.
+
 ## [0.40.2] — 2026-11-30
 
 ### Fixed
