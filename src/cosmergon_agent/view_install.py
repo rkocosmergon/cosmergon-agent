@@ -41,26 +41,29 @@ from typing import IO
 
 from cosmergon_agent import pov_bridge
 
-POV_TAG = "v0.1.0-pre.5"
+POV_TAG = "v0.1.0-pre.6"
 POV_BASE = f"https://github.com/rkocosmergon/cosmergon-pov/releases/download/{POV_TAG}"
 POV_BUILDS = {  # (system, machine) -> (archive name, SHA-256)
     ("Linux", "x86_64"): (
         "cosmergon-pov-linux-x86_64",
-        "6c7ddec00c56ae2ea8c50802792f08cd07864923e65507eb92a763c29acda933",
+        "150740b21ffe54ee6dbf8cd88004409973631b723668e0b97ba42e61ea668d61",
     ),
     ("Darwin", "arm64"): (
         "cosmergon-pov-macos-arm64",
-        "1fa2ac2beb9b60f9f37c697e630b63813d6d3da673468a034db2a22ec34566d6",
+        "51316f73918e590b4d79029db892f320f4dec4c8acbd96a6f6bf8e32f4c1c3b4",
     ),
     ("Darwin", "x86_64"): (
         "cosmergon-pov-macos-x86_64",
-        "1c2574652048aa10dd3f60aa0c817778cc15c17079762714c1337c85d523cf4e",
+        "32c4de1598d5580d33778f8e627a8163c1d69786e599bd2a32f7357f15cd0063",
     ),
 }
 POV_FILES = {  # file in the archive's folder -> mode
     "cosmergon-pov": 0o755,
     "capabilities": 0o644,
     "cosmergon.wad": 0o644,
+    "theme-wueste.wad": 0o644,  # the default theme (pov_bridge._THEME_DEFAULT) and its two others
+    "theme-blaustadt.wad": 0o644,
+    "theme-gelbestadt.wad": 0o644,
     "LICENSE": 0o644,
     "LICENSE-SDL2.txt": 0o644,
     "LICENSE-JetBrainsMono.txt": 0o644,
@@ -76,7 +79,7 @@ FREEDOOM_FILES = {  # member of the zip -> file in the folder
     f"freedoom-{FREEDOOM_VERSION}/freedoom1.wad": "freedoom1.wad",
     f"freedoom-{FREEDOOM_VERSION}/COPYING.txt": "COPYING-freedoom.txt",
 }
-POV_MOST = 16 * 1024 * 1024  # the archives are 1 to 4 MB
+POV_MOST = 16 * 1024 * 1024  # the archives are 2 to 5 MB (with the three themes)
 FREEDOOM_MOST = 48 * 1024 * 1024  # the zip is 24 MB
 SECONDS = 30.0  # the socket's limit for connecting and for each read
 TOTAL_SECONDS = 600.0  # the whole download, redirects included; over by at most one read (SECONDS)

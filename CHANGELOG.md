@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.40.1] — 2026-11-30
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.6: its archive now carries the themes
+  (`theme-wueste.wad`, `theme-blaustadt.wad`, `theme-gelbestadt.wad`), and `cosmergon --install-view`
+  places them next to the program, so an installation shows the game's own figures. A thing whose
+  picture is missing is now left out instead of ending the program.
+
 ## [0.40.0] — 2026-11-29
 
 ### Changed
