@@ -32,6 +32,7 @@ from typing import Any
 from cosmergon_agent import _posture, pov_bridge
 from cosmergon_agent._posture import (  # what stands on a square
     CELL,
+    DOOR,
     EMPTY,
     HOLE,
     OWN,
@@ -214,8 +215,9 @@ class Field:
         rng = random.Random(seed)  # nosec B311 — a made-up field for the probe, no secret
         self.side = side
         self.torus = True  # the made-up field has no edge; a field of the world has
-        # Squares that are only drawn (RUBBLE, TOWER_DOWN, HOLE): ``at`` still says EMPTY there,
-        # so that walking and looking are as before (cos20 #923). Bombs and mines lying about.
+        # Squares that are only drawn (RUBBLE, TOWER_DOWN, HOLE, DOOR): ``at`` still says EMPTY
+        # there, so that walking and looking are as before (cos20 #923, #969). Bombs and mines
+        # lying about.
         self.marks: dict[tuple[int, int], int] = {}
         self.deployables: list[SightThing] = []
         self.grid = [[EMPTY] * side for _ in range(side)]
@@ -252,6 +254,7 @@ class Field:
             if wall.get("active"):
                 field._put(*_rect(wall.get("rect")), WALL)
                 field._put(*_rect(wall.get("door")), EMPTY)
+                field._mark(*_rect(wall.get("door")), DOOR)  # cos20 #969: drawn, not open ground
             else:
                 field._mark(*_rect(wall.get("rect")), RUBBLE)
         for tower in built.get("towers") or []:
