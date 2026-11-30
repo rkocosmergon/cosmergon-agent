@@ -6271,7 +6271,10 @@ class CosmergonDashboard(_PrivateApp):
         if bridge is None:
             return
         view.fall = "fall" in bridge.caps  # the camera shows a fall to a program that has it
-        mission = self._mission  # what the Marauder does, for the program's HUD (cos20 #799)
+        # The HUD tells what the Marauder does (cos20 #799): only while the camera is on the own
+        # main body the mission belongs to; a stranger's mission is not known (random, flight).
+        own = {str(b["id"]) for b in view.bodies if b.get("kind") == "main"}
+        mission = self._mission if view.cam in own else None
         bridge.set_activity(mission_hud_text(mission) if mission else None)
         bridge.set_look(self._scope_rows(), (self._theme.data, self._theme.bg))
         try:

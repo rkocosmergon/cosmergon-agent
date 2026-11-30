@@ -9,6 +9,8 @@
   (`theme-wueste.wad`, `theme-blaustadt.wad`, `theme-gelbestadt.wad`), and `cosmergon --install-view`
   places them next to the program, so an installation shows the game's own figures. A thing whose
   picture is missing is now left out instead of ending the program.
+- The HUD's line of what the Marauder does appears only while the camera is on your own
+  Marauder; following a random marauder, it no longer shows your Marauder's mission.
 
 ## [0.40.0] — 2026-11-29
 
