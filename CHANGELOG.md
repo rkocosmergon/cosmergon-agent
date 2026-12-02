@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.42.2] — 2026-12-02
+
+### Fixed
+- The 3D picture: the door of a wall is cut to the field where the world's answer is read. A door
+  far larger than the field could hold every picture up while a marauder of the owner touched it.
+
 ## [0.42.1] — 2026-12-02
 
 ### Fixed
