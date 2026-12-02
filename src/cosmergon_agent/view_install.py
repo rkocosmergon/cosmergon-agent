@@ -30,6 +30,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -82,7 +83,8 @@ FREEDOOM_FILES = {  # member of the zip -> file in the folder
 POV_MOST = 16 * 1024 * 1024  # the archives are 2 to 5 MB (with the three themes)
 FREEDOOM_MOST = 48 * 1024 * 1024  # the zip is 24 MB
 SECONDS = 30.0  # the socket's limit for connecting and for each read
-TOTAL_SECONDS = 600.0  # the whole download, redirects included; over by at most one read (SECONDS)
+TOTAL_SECONDS = 600.0  # the whole download, redirects included; held by the caller's clock,
+# not by the reads: a download that hangs is left behind as a daemon thread
 REDIRECTS = 3  # GitHub sends one, to its file host
 _CHUNK = 64 * 1024
 
@@ -135,32 +137,67 @@ def _open(url: str) -> IO[bytes]:
     raise InstallError(f"more than {REDIRECTS} redirects")
 
 
-def fetch(url: str, sha256: str, most: int, opener: Opener | None = None) -> bytes:
-    """Return the bytes at ``url``.
-
-    Raises:
-        InstallError: the download failed, is larger than ``most`` or does not match ``sha256``.
-    """
-    digest, parts, size = hashlib.sha256(), [], 0
-    until = time.monotonic() + TOTAL_SECONDS
+def _download(
+    url: str,
+    opener: Opener | None,
+    most: int,
+    until: float,
+    stop: threading.Event,
+    outcome: list[bytes | Exception],
+) -> None:
+    """Fetch ``url`` and put the bytes, or the exception, into ``outcome``. Runs in a thread."""
     try:
+        parts: list[bytes] = []
+        size = 0
         with (opener or _open)(url) as answer:
-            while chunk := answer.read(_CHUNK):
+            # read1 returns what is there (one read at the socket); read waits for a full chunk
+            read = getattr(answer, "read1", None) or answer.read
+            while chunk := read(_CHUNK):
+                if stop.is_set():
+                    return
                 if time.monotonic() > until:
                     limit = f"{TOTAL_SECONDS:.0f} s"
                     raise InstallError(f"the file from {url} took longer than {limit}")
                 size += len(chunk)
                 if size > most:
                     raise InstallError(f"the file from {url} is larger than {most} bytes")
-                digest.update(chunk)
                 parts.append(chunk)
-    except InstallError:
-        raise
-    except Exception as exc:  # network, TLS, HTTP status: one sentence
-        raise InstallError(f"could not fetch {url} ({type(exc).__name__})") from exc
-    if digest.hexdigest() != sha256:
+        outcome.append(b"".join(parts))
+    except Exception as exc:  # handed to the caller, who says it in one sentence
+        outcome.append(exc)
+
+
+def fetch(url: str, sha256: str, most: int, opener: Opener | None = None) -> bytes:
+    """Return the bytes at ``url``.
+
+    The limit of ``TOTAL_SECONDS`` is kept on the caller's clock: the download runs in a daemon
+    thread, and one that hangs is left behind until its read returns or the process ends.
+
+    Raises:
+        InstallError: the download failed, is larger than ``most`` or does not match ``sha256``.
+    """
+    stop = threading.Event()
+    outcome: list[bytes | Exception] = []
+    total = TOTAL_SECONDS
+    until = time.monotonic() + total
+    worker = threading.Thread(
+        target=_download, args=(url, opener, most, until, stop, outcome), daemon=True
+    )
+    worker.start()
+    worker.join(total)
+    if worker.is_alive():
+        stop.set()
+        raise InstallError(f"the file from {url} took longer than {total:.0f} s")
+    if not outcome:  # the thread ended between the wait and the stop, without a result
+        raise InstallError(f"the file from {url} took longer than {total:.0f} s")
+    result = outcome[0]
+    if isinstance(result, InstallError):
+        raise result
+    if isinstance(result, Exception):  # network, TLS, HTTP status: one sentence
+        raise InstallError(f"could not fetch {url} ({type(result).__name__})") from result
+    if hashlib.sha256(result).hexdigest() != sha256:
         raise InstallError(f"the file from {url} does not match its checksum")
-    return b"".join(parts)
+    return result
 
 
 def _from_tar(data: bytes, folder: str) -> dict[str, bytes]:
