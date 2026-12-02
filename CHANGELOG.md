@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.43.0] — 2026-12-02
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.9. A hole in the floor is a pit with a broken edge
+  and a low rim of rubble on some of its edges, so it can be told from the ground around it; the
+  near edge hides part of the level below. The trace of a shot is five points wide instead of one.
+  Run `cosmergon --install-view` once to fetch the new program.
+
 ## [0.42.2] — 2026-12-02
 
 ### Fixed
