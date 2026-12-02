@@ -260,7 +260,9 @@ class Field:
                 field._put(*_rect(wall.get("rect")), WALL)
                 field._put(*_rect(wall.get("door")), EMPTY)
                 field._mark(*_rect(wall.get("door")), DOOR)  # cos20 #969: drawn, not open ground
-                field.doors.append(_rect(wall.get("door")))
+                door = field._inside(*_rect(wall.get("door")))
+                if door[0] < door[2] and door[1] < door[3]:  # what is left of it in the field
+                    field.doors.append(door)
             else:
                 field._mark(*_rect(wall.get("rect")), RUBBLE)
         for tower in built.get("towers") or []:
@@ -283,6 +285,14 @@ class Field:
         for y in range(max(0, y0), min(self.side, y1)):
             for x in range(max(0, x0), min(self.side, x1)):
                 self.grid[y][x] = kind
+
+    def _inside(self, x0: int, y0: int, x1: int, y1: int) -> tuple[int, int, int, int]:
+        """A half-open rectangle cut to the field.
+
+        The world's answer may name any numbers; what is counted over a rectangle later
+        (``_with_gates_down``) must not grow with them (cos20 #492).
+        """
+        return max(0, x0), max(0, y0), min(self.side, x1), min(self.side, y1)
 
     def _mark(self, x0: int, y0: int, x1: int, y1: int, kind: int) -> None:
         """Remember a drawn-only kind for the squares of a half-open rectangle, inside the field."""
