@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.42.1] — 2026-12-02
+
 ### Fixed
 - `cosmergon --install-view`: the limit of time for a whole download is now kept on the caller's
   clock. A server that answered slowly, while connecting, in the headers or in the body, could
