@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.44.0] — 2026-12-04
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.10. A bunk with a body resting in it shows a force
+  field across its opening: you can see through it, and it crackles. Run `cosmergon --install-view`
+  once to fetch the new program.
+
 ## [0.43.0] — 2026-12-02
 
 ### Changed

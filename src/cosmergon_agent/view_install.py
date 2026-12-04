@@ -42,20 +42,20 @@ from typing import IO
 
 from cosmergon_agent import pov_bridge
 
-POV_TAG = "v0.1.0-pre.9"
+POV_TAG = "v0.1.0-pre.10"
 POV_BASE = f"https://github.com/rkocosmergon/cosmergon-pov/releases/download/{POV_TAG}"
 POV_BUILDS = {  # (system, machine) -> (archive name, SHA-256)
     ("Linux", "x86_64"): (
         "cosmergon-pov-linux-x86_64",
-        "47274423646204f47b3ece655ee16bf73253de40b92a2450426889c4ff50ccff",
+        "37444f1cf65c0122e21a99a5d70a81c9549b6cc69eb1a9fdc72bfe0b9e65c20e",
     ),
     ("Darwin", "arm64"): (
         "cosmergon-pov-macos-arm64",
-        "b992d678880aaf9babed4fd8e613bba9145c78af26a5ebc5c49df56d19a31ad7",
+        "6b9be904c91d47ce9ffc867eab4e9794b888259df338eeca31ad44e6e5699fcc",
     ),
     ("Darwin", "x86_64"): (
         "cosmergon-pov-macos-x86_64",
-        "4ea744ea0a792dbb9c5d81b634671c4918eef3ccb8cf068e11aa8724659d5b38",
+        "1c06fa6d5f0bdc10b0959085fe61e0d1d0026e2c5245bfbf854333e570e2735b",
     ),
 }
 POV_FILES = {  # file in the archive's folder -> mode
