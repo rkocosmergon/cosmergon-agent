@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.45.0] — 2026-12-05
+
+### Fixed
+- `cosmergon-agent act`: a refused move (HTTP 429) now says for how many seconds the move is
+  refused, instead of "HTTP 429". Within the same run (`COSMERGON_PLAY_RUN`) the refused move is not
+  sent again: a second `act` answers at once without a request. `act` now sends the SDK
+  `User-Agent` and `X-Cosmergon-SDK-Version` headers, like the agent does.
+
 ## [0.44.0] — 2026-12-04
 
 ### Changed
