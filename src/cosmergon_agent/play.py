@@ -32,9 +32,10 @@ from typing import Any
 
 import httpx
 
-from cosmergon_agent import _http, play_turn, shop
+from cosmergon_agent import __version__, _http, play_turn, shop
 from cosmergon_agent import config as _config
 from cosmergon_agent.action import error_text, printable
+from cosmergon_agent.agent import _retry_after
 from cosmergon_agent.config import load_all_agents, save_agent
 
 TIMEOUT_S = 20.0
@@ -270,20 +271,39 @@ def body_for(action: str, params: dict[str, Any]) -> dict[str, Any]:
     return {"action": action, **fields, "params": fields}
 
 
+def _refused(seconds: Any) -> str:
+    return f"move refused for {seconds} s (rate limit) — do not repeat this move in this run"
+
+
 def act(name: str, action: str, params: dict[str, Any], base_url: str) -> None:
     """One move. The world takes one per tick; in a named turn the CLI takes one per turn."""
     if action in play_turn.OPERATOR_SWITCHES:
         _fail(f"{action} is the operator's switch, not a game move; choose a move from `turn`")
     run = os.environ.get("COSMERGON_PLAY_RUN", "")
-    if run and _remember(name).get("played_in") == run:
+    kept = _remember(name) if run else {}
+    if run and kept.get("played_in") == run:
         _fail(PLAYED)
+    if run and kept.get("refused_in") == run:
+        _fail(_refused(kept.get("refused_s")))  # no request: the server said no for this run
     entry = _entry(name, base_url)
     url = f"{base_url.rstrip('/')}/api/v1/agents/{entry.agent_id}/action"
-    headers = {"Authorization": f"api-key {entry.api_key}", "X-Idempotency-Key": uuid.uuid4().hex}
+    headers = {
+        "Authorization": f"api-key {entry.api_key}",
+        "X-Idempotency-Key": uuid.uuid4().hex,
+        "User-Agent": f"cosmergon-agent-python/{__version__}",
+        "X-Cosmergon-SDK-Version": __version__,
+    }
     # A model writes these moves and may guess a field name: with ``strict`` the server refuses a
     # guessed field and names the right ones, instead of filling in its own values (cos20 #530).
     body = {**body_for(action, params), "strict": True}
     resp = _http.post(url, json=body, headers=headers, timeout=TIMEOUT_S)
+    if resp.status_code == 429:
+        # cos20 #1024: a model repeated the same refused move at once. Say for how long, once,
+        # and lock the run like a played move, so a second ``act`` never reaches the server.
+        seconds = round(_retry_after(resp.headers.get("Retry-After"), cap=3600.0))
+        if run:
+            _remember(name, refused_in=run, refused_s=seconds)
+        _fail(_refused(seconds))
     result = _answer(resp)
     if run:
         _remember(name, played_in=run)

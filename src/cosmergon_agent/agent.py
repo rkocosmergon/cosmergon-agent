@@ -87,12 +87,13 @@ def _server_text(resp: httpx.Response, fallback: str) -> str:
     return error_text(body, fallback)
 
 
-def _retry_after(value: str | None) -> float:
+def _retry_after(value: str | None, cap: float = _MAX_BACKOFF) -> float:
     """Seconds from a ``Retry-After`` header: a number or an HTTP date (RFC 9110 §10.2.3).
 
     Anything else is one second; the result lies between 0 and ``_MAX_BACKOFF``. Until 0.27.33
     the header went through a bare ``float()``, and a date there (which proxies send) ended the
-    caller with a ``ValueError`` (cos20 #492, sixth review of Shikigon).
+    caller with a ``ValueError`` (cos20 #492, sixth review of Shikigon). ``cap`` lets a caller that
+    reports the wait (the ``act`` command) keep a long one instead of the backoff ceiling.
     """
     if not value:
         return 1.0
@@ -105,7 +106,7 @@ def _retry_after(value: str | None) -> float:
             return 1.0
     if not math.isfinite(seconds):
         return 1.0
-    return min(max(seconds, 0.0), _MAX_BACKOFF)
+    return min(max(seconds, 0.0), cap)
 
 
 def _webhook_body_length(value: str | None) -> tuple[int, int]:
