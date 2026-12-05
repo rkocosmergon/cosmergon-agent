@@ -17,6 +17,7 @@ follows a marauder in it, ``Flight`` flies by itself, ``Scope`` holds the cams t
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import itertools
 import logging
@@ -189,6 +190,82 @@ def _deployables(found: Any) -> list[SightThing]:
     return out
 
 
+def _plague(dense: Any) -> dict[tuple[int, int], int]:
+    """The squares with plague from the world's ``plague_dense`` (bit-packed masks, LSB first,
+    index ``y * w + x``): floor -> bit 0, cell (the cube) -> bit 1. Anything else is none."""
+    out: dict[tuple[int, int], int] = {}
+    if not isinstance(dense, dict):
+        return out
+    try:
+        w, h = int(dense["w"]), int(dense["h"])
+    except (KeyError, TypeError, ValueError):
+        return out
+    if not (0 < w <= _SIDE_MOST and 0 < h <= _SIDE_MOST):
+        return out
+    for name, bit in (("floor", 1), ("cell", 2)):
+        try:
+            raw = base64.b64decode(str(dense[name]), validate=True)
+        except (KeyError, ValueError):  # binascii.Error is a ValueError
+            continue
+        for at, byte in enumerate(raw[: (w * h + 7) // 8]):
+            if not byte:
+                continue
+            for i in range(8):
+                idx = at * 8 + i
+                if byte >> i & 1 and idx < w * h:
+                    spot = (idx % w, idx // w)
+                    out[spot] = out.get(spot, 0) | bit
+    return out
+
+
+def _flare(left: Any, total: Any) -> int:
+    """The eruption's strength 0..1000: the share of its length still to run."""
+    try:
+        left, total = int(left or 0), int(total or 0)
+    except (TypeError, ValueError):
+        return 0
+    if left <= 0 or total <= 0:
+        return 0
+    return min(1000, max(1, round(1000 * left / total)))
+
+
+_COMET_TTL_S = 300  # how long the world keeps a comet's track (``COMET_BAHN_TTL_S``, cos20 #923 S1)
+
+
+@dataclasses.dataclass(frozen=True)
+class SightComet:
+    """The track of a comet that drills through the levels (cos20 #923 S1): from square
+    ``x0, y0`` of level ``z0`` to square ``x1, y1`` of level ``z1``. ``age`` is the seconds since
+    the world laid the track (the drill itself is one tick; the flight is shown afterwards)."""
+
+    id: str
+    x0: int
+    y0: int
+    z0: int
+    x1: int
+    y1: int
+    z1: int
+    age: float
+
+
+def _comets(found: Any) -> list[SightComet]:
+    """The comets of the world's answer (``comets``); a broken entry is left out."""
+    out: list[SightComet] = []
+    for e in found if isinstance(found, list) else []:
+        try:
+            age = max(0.0, _COMET_TTL_S - (float(e["expires_at"]) - time.time()))
+            out.append(
+                SightComet(
+                    str(e["id"]),
+                    *(int(e[k]) for k in ("x0", "y0", "z0", "x1", "y1", "z1")),
+                    age,
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def _rect(value: Any) -> tuple[int, int, int, int]:
     """A half-open rectangle of the world's answer; anything else is an empty one."""
     try:
@@ -225,6 +302,11 @@ class Field:
         self.doors: list[tuple[int, int, int, int]] = []
         self.door_owner: str | None = None
         self.deployables: list[SightThing] = []
+        # The plague of the squares that carry any: (x, y) -> bit 0 floor, bit 1 cube (cos20 #923
+        # V5); and the eruption's strength 0..1000, the share of it still to run (V7).
+        self.plague: dict[tuple[int, int], int] = {}
+        self.flare = 0
+        self.comets: list[SightComet] = []  # the comets of the cube (V7)
         self.grid = [[EMPTY] * side for _ in range(side)]
         for _ in range(side * side // 60):
             x, y, kind = rng.randrange(side), rng.randrange(side), rng.choice((CELL, CELL, OWN))
@@ -276,6 +358,11 @@ class Field:
         for hole in level.get("holes") or []:
             field._mark(*_hole_rect(hole), HOLE)
         field.deployables = _deployables(level.get("deployables"))
+        field.plague = _plague(level.get("plague_dense"))
+        field.flare = _flare(
+            level.get("solar_flare_ticks_left"), level.get("solar_flare_ticks_total")
+        )
+        field.comets = _comets(level.get("comets"))
         field.loot = [(b["x"] + 0.5, b["y"] + 0.5) for b in level.get("loot_boxes") or []]
         field.marauders = []
         return field
@@ -299,6 +386,11 @@ class Field:
         for y in range(max(0, y0), min(self.side, y1)):
             for x in range(max(0, x0), min(self.side, x1)):
                 self.marks[(x, y)] = kind
+
+    def plague_at(self, x: int, y: int) -> int:
+        """The plague on a square: bit 0 the floor, bit 1 the cube standing on it; 0 for none."""
+        n = self.side
+        return self.plague.get((x % n, y % n) if self.torus else (x, y), 0)
 
     def shown(self, x: int, y: int) -> int:
         """What is drawn on a square: ``at``, and where that is nothing, rubble, a stump or a hole.
@@ -436,6 +528,11 @@ class Sight:
     # none (a camera without a body). Its ``key`` is what another thing's ``ziel`` names to
     # say "me".
     hero: SightThing | None = None
+    # The plague on a square (bit 0 floor, bit 1 cube) and the eruption's strength 0..1000 of the
+    # level shown; ``None`` / 0 where the sight knows none (cos20 #923 V5, V7).
+    plague: Callable[[int, int], int] | None = None
+    flare: int = 0
+    comets: tuple[SightComet, ...] = ()  # the comets of the cube (cos20 #923 V7)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -566,6 +663,9 @@ class Pov:
             tuple(things),
             shown=_with_gates_down(field, self._touching(things)),
             deployables=tuple(field.deployables),
+            plague=field.plague_at if field.plague else None,
+            flare=field.flare,
+            comets=tuple(field.comets),
         )
 
     def _touching(self, things: list[SightThing]) -> list[tuple[float, float]]:

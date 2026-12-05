@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from cosmergon_agent import pov_place
@@ -65,6 +65,7 @@ _CHARS_WORD = {
     "gate": {9: "d"},
 }
 _DEPLOYABLES = ("bomb", "mega_bomb", "mine")  # the kinds of thing ``deployable`` brings
+COMET_FLIGHT_S = 6.0  # how long a comet flies in the picture (cos20 #923: not too fast)
 _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` k = 1..16)
 # What a program may be able to do beyond the first protocol, named in its ``capabilities`` file:
 # ``own`` (``O`` in a row, ``own`` as a kind), ``origin``, ``daytime``, ``clouds``, ``world``
@@ -76,6 +77,13 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # the middle of a standing wall, cos20 #969), ``gate`` (``d`` such a door while a body of the
 # field's owner touches it: its gate sinks into the floor, cos20 #969 T5) and ``below``
 # (``below k`` lines for the levels under the camera's, k = 1..16; only together with ``hole``),
+# ``plague`` (``plague x y mask`` for a square of the window: bit 0 the floor, bit 1 the cube
+# standing on it; mask 0 when the plague is gone; only on a change; cos20 #923 V5), ``flare``
+# (``flare s``, s = 0..1000 the share of the eruption still to run, 0 when none; only on a
+# change; #923 V7), ``comet`` (``comet id x0 y0 z0 x1 y1 z1 ms``: a comet flies from window square
+# x0, y0 (squares as in ``cell``, may lie outside the window) at level z0 to x1, y1 at z1, levels
+# as steps over (+) or under (-) the camera's level, ``ms`` the flight still to run, once at its
+# start and again if its track changes; ``comet id end`` when it has struck; #923 V7) and
 # ``fight`` (``shot id angle``: the thing fires along the angle; ``hit id``: it is hit;
 # cos20 #831) and
 # ``fall`` (a last number on ``cam`` and ``thing``: the height of the feet over the floor of the
@@ -101,6 +109,9 @@ CAPABILITIES = frozenset(
         "door",
         "gate",
         "below",
+        "plague",
+        "flare",
+        "comet",
         "fight",
         "fall",
         "hud",
@@ -323,6 +334,9 @@ class Window:
     def __init__(
         self, caps: frozenset[str] = frozenset(), clock: Callable[[], float] = time.monotonic
     ) -> None:
+        self._clock = clock
+        self._comet: dict[str, list[Any]] = {}  # id -> [start, flight s, coords, told]
+        self._comet_over: set[str] = set()  # struck, but still in the world's list
         self._caps = caps  # what the program can beyond the first protocol (``capabilities``)
         self.hud = Hud(clock, "hudtext" in caps)  # only asked for by a program with ``hud``
         self._origin: tuple[int, int] | None = None  # field square at the window's west, south
@@ -339,6 +353,9 @@ class Window:
         self._levels: dict[int, Window] = {}  # k -> what was told of the level k under the camera's
         self._wipe: set[int] = set()  # levels to say ``clear`` of at the next update (a reset)
         self._on: tuple[object, object] | None = None  # (level and cube, the sight's ``below``)
+        self._plague: dict[tuple[int, int], int] = {}  # (px, py) -> mask as last sent
+        self._stale: set[tuple[int, int]] = set()  # squares to say 0 of (a reset lost the lines)
+        self._flare: int | None = 0  # the strength last sent; the program starts at 0
 
     def reset(self) -> None:
         """The program may have missed lines: the next update is the whole window."""
@@ -349,6 +366,10 @@ class Window:
         self._world.forget()
         self._wipe |= set(self._levels)
         self._levels, self._on = {}, None
+        self._stale |= set(self._plague)
+        self._plague, self._flare = {}, None
+        for flight in self._comet.values():
+            flight[3] = False  # the program lost its comets: tell the ones still flying again
 
     def update(self, sight: Sight | None) -> list[str]:
         """The lines that bring the program to ``sight``; empty when nothing changed."""
@@ -372,12 +393,77 @@ class Window:
         lines += self._fight_lines(fights) if "fight" in self._caps else []
         lines += self.hud.lines(sight) if "hud" in self._caps else []
         lines += self._below_lines(sight, origin, rows, full)
+        lines += self._plague_lines(sight, origin) if "plague" in self._caps else []
+        lines += self._flare_lines(sight) if "flare" in self._caps else []
+        lines += self._comet_lines(sight, origin) if "comet" in self._caps else []
         lines += self._shaft_lines(sight, origin, full) if ring and "shaft" in self._caps else []
         cam = f"cam {_cam(sight, origin, 'fall' in self._caps)}"
         if full or cam != self._cam:
             lines.append(cam)
         self._origin, self._rows, self._cam = origin, rows, cam
         return lines
+
+    def _plague_lines(self, sight: Sight, origin: tuple[int, int]) -> list[str]:
+        """``plague x y mask`` for the squares of the window whose plague changed (0: gone)."""
+        ox, oy = origin
+        seen = sight.plague
+        now: dict[tuple[int, int], int] = {}
+        if seen is not None:
+            for py in range(GRID):
+                for px in range(GRID):
+                    mask = seen(ox + px, oy + GRID - 1 - py) & 3
+                    if mask:
+                        now[(px, py)] = mask
+        old = self._plague
+        spots = [at for at in sorted(old.keys() | now.keys()) if old.get(at, 0) != now.get(at, 0)]
+        lines = [f"plague {x} {y} {now.get((x, y), 0)}" for x, y in spots]
+        lines += [f"plague {x} {y} 0" for x, y in sorted(self._stale - now.keys() - set(spots))]
+        self._plague, self._stale = now, set()
+        return lines
+
+    def _comet_lines(self, sight: Sight, origin: tuple[int, int]) -> list[str]:
+        """``comet`` lines: a flight at its start (and on a changed track), ``end`` when it ends.
+
+        The world draws the track once; the flight of ``COMET_FLIGHT_S`` is the bridge's, timed from
+        the moment it first sees the track (a track older than that is not flown at all).
+        """
+        ox, oy = origin
+        level = sight.world.level if sight.world else 0
+        now, lines = self._clock(), []
+        listed = {c.id: c for c in sight.comets}
+        for key in sorted(self._comet):
+            start, flight, _, _ = self._comet[key]
+            if key not in listed or now - start >= flight:
+                lines += [f"comet {key} end"] if self._comet[key][3] else []
+                del self._comet[key]
+                self._comet_over.add(key)
+        self._comet_over &= listed.keys()
+        for key, c in listed.items():
+            if key in self._comet_over or c.age >= COMET_FLIGHT_S:
+                self._comet_over.add(key)
+                continue
+            coords = (
+                f"{c.x0 - ox} {GRID - 1 - (c.y0 - oy)} {c.z0 - level} "
+                f"{c.x1 - ox} {GRID - 1 - (c.y1 - oy)} {c.z1 - level}"
+            )
+            flying = self._comet.get(key)
+            if flying is None:
+                flying = self._comet[key] = [now, COMET_FLIGHT_S - c.age, coords, False]
+            elif flying[2] != coords:
+                flying[2:] = [coords, False]
+            if not flying[3]:
+                left = round(1000 * (flying[1] - (now - flying[0])))
+                lines.append(f"comet {key} {coords} {max(1, left)}")
+                flying[3] = True
+        return lines
+
+    def _flare_lines(self, sight: Sight) -> list[str]:
+        """``flare s`` when the strength of the eruption is not the one sent last."""
+        strength = min(1000, max(0, int(sight.flare)))
+        if strength == self._flare:
+            return []
+        self._flare = strength
+        return [f"flare {strength}"]
 
     def _below_lines(
         self, sight: Sight, origin: tuple[int, int], rows: list[str], full: bool
