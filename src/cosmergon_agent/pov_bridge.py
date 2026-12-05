@@ -1153,7 +1153,7 @@ def choose_place() -> tuple[tuple[float, float], str | None]:
             from cosmergon_agent import config
 
             raw = config.pov_place()
-        except Exception:  # noqa: BLE001  # nosec B110 - a broken config means the default
+        except Exception:  # nosec B110 - a broken config means the default
             raw = None
     if raw in (None, ""):
         return _PLACES[PLACE_DEFAULT], None

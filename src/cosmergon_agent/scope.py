@@ -226,7 +226,7 @@ def _flare(left: Any, total: Any) -> int:
         return 0
     if left <= 0 or total <= 0:
         return 0
-    return min(1000, max(1, round(1000 * left / total)))
+    return int(min(1000, max(1, round(1000 * left / total))))
 
 
 _COMET_TTL_S = 300  # how long the world keeps a comet's track (``COMET_BAHN_TTL_S``, cos20 #923 S1)
@@ -257,7 +257,12 @@ def _comets(found: Any) -> list[SightComet]:
             out.append(
                 SightComet(
                     str(e["id"]),
-                    *(int(e[k]) for k in ("x0", "y0", "z0", "x1", "y1", "z1")),
+                    int(e["x0"]),
+                    int(e["y0"]),
+                    int(e["z0"]),
+                    int(e["x1"]),
+                    int(e["y1"]),
+                    int(e["z1"]),
                     age,
                 )
             )
