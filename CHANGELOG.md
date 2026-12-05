@@ -4,9 +4,22 @@
 
 ## [0.45.0] — 2026-12-05
 
+### Added
+- 3D picture, control channel: a program that names `plague` in its `capabilities` file is told
+  where the plague lies (`plague <x> <y> <mask>`, bit 0 the floor, bit 1 the cube standing on it,
+  0 when it is gone), and one that names `flare` is told how strong a solar eruption is
+  (`flare <0..1000>`, the share of it still to run, 0 when none). Both only when they change;
+  without the word nothing is sent.
+- 3D picture, control channel: a program that names `comet` is told where a comet flies
+  (`comet <id> <x0> <y0> <z0> <x1> <y1> <z1> <ms>`: from which window square and level to which,
+  levels counted from the camera's, and the milliseconds of flight still to run; `comet <id> end`
+  when it has struck), once at its start and again if its track changes.
+
 ### Changed
-- The 3D picture is `cosmergon-pov` v0.1.0-pre.11. A marauder that falls dies in four frames, from
-  standing to lying, and rises the same way back. Run `cosmergon --install-view` once to get it.
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.12. The monster walks, attacks and dies in twelve
+  looks; a marauder that falls dies in four frames and rises the same way back; the plague, the
+  solar eruption and the comet are visible: a grey coat that creeps over floor and cubes, a gold
+  sky with sparks, a bright fireball with grey smoke. Run `cosmergon --install-view` once to get it.
 
 ### Fixed
 - `cosmergon-agent act`: a refused move (HTTP 429) now says for how many seconds the move is
