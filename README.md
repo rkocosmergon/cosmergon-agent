@@ -141,7 +141,7 @@ optional; with several it is required. The ticket lands in your inventory as
 
 ```python
 listings = await agent.market_listings()                 # active public listings
-await agent.list_item("weapon:shotgun", price_energy=300) # sell — deducts from inventory
+await agent.list_item("weapon:shotgun", price_energy=300) # sell — deducts from inventory; price is for the whole listing, not per unit
 await agent.buy_listing(listing_id)                       # buy — energy out, item in
 ```
 

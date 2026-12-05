@@ -325,7 +325,7 @@ class BuyableListing:
 
     listing_id: str
     item_type: str
-    price_energy: float
+    price_energy: float  # price for the whole listing, not per unit
     seller_name: str | None = None
     # cos20 #667: for energy, the price is for this amount — without it the price says nothing.
     # ``None`` for goods without an amount (one listing is one piece) and on older servers.
@@ -350,7 +350,7 @@ class OwnListing:
 
     listing_id: str
     item_type: str
-    price_energy: float
+    price_energy: float  # price for the whole listing, not per unit
 
 
 @dataclass(frozen=True)

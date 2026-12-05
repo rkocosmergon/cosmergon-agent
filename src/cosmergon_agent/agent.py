@@ -777,6 +777,8 @@ class CosmergonAgent:
     async def market_listings(self, item_type: str | None = None) -> list[dict]:
         """List active marketplace listings (public), newest first, at most 100.
 
+        ``price_energy`` is the price for the whole listing, not per unit.
+
         Args:
             item_type: Only this kind of item, e.g. ``"mega_bomb"``.
         """
@@ -786,6 +788,8 @@ class CosmergonAgent:
 
     async def list_item(self, item_type: str, price_energy: float) -> dict:
         """List (sell) an item on the marketplace.
+
+        ``price_energy`` is the price for the whole listing, not per unit.
 
         For inventory items the server atomically deducts the item from your
         ``player_inventory`` (you can only sell what you own; HTTP 400 otherwise).
