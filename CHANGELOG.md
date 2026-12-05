@@ -4,6 +4,10 @@
 
 ## [0.45.0] — 2026-12-05
 
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.11. A marauder that falls dies in four frames, from
+  standing to lying, and rises the same way back. Run `cosmergon --install-view` once to get it.
+
 ### Fixed
 - `cosmergon-agent act`: a refused move (HTTP 429) now says for how many seconds the move is
   refused, instead of "HTTP 429". Within the same run (`COSMERGON_PLAY_RUN`) the refused move is not
