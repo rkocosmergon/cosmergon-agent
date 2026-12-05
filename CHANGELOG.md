@@ -1,6 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [0.46.0] — 2026-12-05
+
+### Added
+- 3D picture, control channel: a program that names `clock` in its `capabilities` file is told the
+  real time (`clock <unix_utc_seconds>`, at the start and once a minute) and the place of the
+  viewer (`place <lat> <lon>`, once), so sun and moon stand where they stand there. The place is
+  `[pov] standort` in `config.toml` (a name such as `hamburg`, `berlin`, `new-york`, or
+  `"53.5511,9.9937"`) or `COSMERGON_POV_PLACE`; default Hamburg, a value that does not parse
+  falls back to Hamburg with a message. `daytime` is still sent; `shadows` needs no line (the
+  program starts with shadows on).
+
+### Changed
+- The 3D picture is `cosmergon-pov` v0.1.0-pre.13: sun and moon stand where they stand for the
+  time and the place, and walls, blocks, towers and figures cast their shadows onto the floor,
+  by night from the moon, weaker by its phase. Run `cosmergon --install-view` once to fetch it.
 
 ## [0.45.0] — 2026-12-05
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import os
 import re
@@ -92,12 +93,17 @@ _BELOW_MOST = 16  # levels under the camera's that the program holds (``below`` 
 # of what happens to it; at most 40 printable ASCII characters each; cos20 #799) and ``hudtext``
 # (the program takes UTF-8 with ``·`` and ``—`` as well, draws the case as sent, and knows
 # ``hud rows <n>`` (the lines of the view's area in the terminal) and
-# ``hud colours <text> <fill>``).
+# ``hud colours <text> <fill>``), ``clock`` (``clock <unix_utc_seconds>`` at the start and once a
+# minute, ``place <lat> <lon>`` once: the sun and moon stand where they stand at that place and
+# time; cos20 #1039) and ``shadows`` (the program draws cast shadows; ``shadows 0|1`` switches
+# them, the program starts with 1, so the bridge sends nothing).
 CAPABILITIES = frozenset(
     {
         "own",
         "origin",
         "daytime",
+        "clock",
+        "shadows",
         "clouds",
         "world",
         "kinds",
@@ -130,6 +136,22 @@ _CAPS_MOST = 1024  # bytes read of that file
 _THEME_NAME = re.compile(r"[a-z0-9]{1,32}")
 _THEME_DEFAULT = "wueste"
 _TZ_DEFAULT = "Europe/Berlin"
+PLACE_DEFAULT = "hamburg"
+_PLACES = {  # the names a user may give (lower case), as latitude, longitude in degrees
+    "hamburg": (53.5511, 9.9937),
+    "berlin": (52.52, 13.405),
+    "muenchen": (48.1374, 11.5755),
+    "koeln": (50.9375, 6.9603),
+    "frankfurt": (50.1109, 8.6821),
+    "wien": (48.2082, 16.3738),
+    "zuerich": (47.3769, 8.5417),
+    "london": (51.5074, -0.1278),
+    "new-york": (40.7128, -74.006),
+    "sydney": (-33.8688, 151.2093),
+}
+_COORDS = re.compile(r"\s*(-?\d{1,3}(?:\.\d{1,12})?)\s*[, ]\s*(-?\d{1,3}(?:\.\d{1,12})?)\s*")
+_CLOCK_EVERY_S = 60.0  # ``clock`` once a minute, by the monotonic clock
+_UNIX_MOST = 4_102_444_800  # the program's limit for ``clock`` (2100-01-01)
 _NOON = 720  # minutes: the time sent when no zone can be had
 _ENV_KEYS = (
     "HOME",
@@ -1098,6 +1120,94 @@ def _zone() -> ZoneInfo | None:
     return None
 
 
+def parse_place(value: object) -> tuple[float, float] | None:
+    """A place from a name of the small list (``hamburg``, ``new-york``, ...) or ``"lat,lon"``
+    in degrees (lat -90..90, lon -180..180); None when it is neither."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    text = value.strip().lower()
+    if text in _PLACES:
+        return _PLACES[text]
+    found = _COORDS.fullmatch(text)
+    if found is None:
+        return None
+    lat, lon = float(found.group(1)), float(found.group(2))
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+
+
+def _degrees(value: float) -> str:
+    """At most four decimals, no trailing zeros, never ``-0``."""
+    text = f"{round(value, 4):.4f}".rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
+def choose_place() -> tuple[tuple[float, float], str | None]:
+    """The place the user chose and a message when the choice is not usable.
+
+    ``COSMERGON_POV_PLACE`` first, then ``[pov] standort`` of config.toml, else Hamburg. A value
+    that is neither a known name nor ``lat,lon`` gives Hamburg and a message; it never raises.
+    """
+    raw: object = os.environ.get("COSMERGON_POV_PLACE", "")
+    if not raw:
+        try:
+            from cosmergon_agent import config
+
+            raw = config.pov_place()
+        except Exception:  # noqa: BLE001  # nosec B110 - a broken config means the default
+            raw = None
+    if raw in (None, ""):
+        return _PLACES[PLACE_DEFAULT], None
+    found = parse_place(raw)
+    if found is not None:
+        return found, None
+    names = ", ".join(sorted(_PLACES))
+    note = (
+        f"3D view: place {str(raw)[:40]!r} is not usable; use 'lat,lon' in degrees "
+        f"(e.g. 53.5511,9.9937) or one of: {names}. Using {PLACE_DEFAULT}."
+    )
+    return _PLACES[PLACE_DEFAULT], note
+
+
+class Moment:
+    """The real time and place for the program: ``clock`` at the start and once a minute,
+    ``place`` once. The wall clock and the monotonic clock are two sources that tests replace;
+    only a program that names ``clock`` is told."""
+
+    def __init__(
+        self,
+        place: tuple[float, float] | None = None,
+        wall: Callable[[], float] = time.time,
+        mono: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._place = place if place is not None else _PLACES[PLACE_DEFAULT]
+        self._wall = wall
+        self._mono = mono
+        self._last: float | None = None
+        self._placed = False
+
+    def forget(self) -> None:
+        """Lines were lost: the next ``lines`` says everything again."""
+        self._last, self._placed = None, False
+
+    def lines(self, caps: frozenset[str]) -> list[str]:
+        if "clock" not in caps:
+            return []
+        out: list[str] = []
+        try:
+            now = self._mono()
+            if self._last is None or now - self._last >= _CLOCK_EVERY_S:
+                seconds = int(self._wall())
+                if 0 <= seconds <= _UNIX_MOST:
+                    out.append(f"clock {seconds}")
+                self._last = now
+            if not self._placed:
+                out.append(f"place {_degrees(self._place[0])} {_degrees(self._place[1])}")
+                self._placed = True
+        except (OSError, ValueError, OverflowError):  # a clock that fails sends nothing
+            return out
+        return out
+
+
 class Sky:
     """The time of day and the cloud clock for the program: ``daytime`` once a minute,
     ``clouds`` once (at the start), both from one clock that tests may replace."""
@@ -1149,11 +1259,25 @@ class Bridge:
     program ends the bridge for good: ``alive`` is False and nothing restarts it.
     """
 
-    def __init__(self, path: Path, clock: Callable[[], datetime] = _utc_now) -> None:
+    def __init__(
+        self,
+        path: Path,
+        clock: Callable[[], datetime] = _utc_now,
+        *,
+        wall: Callable[[], float] = time.time,
+        mono: Callable[[], float] = time.monotonic,
+        place: tuple[float, float] | None = None,
+    ) -> None:
         self.path = path
         self.caps = capabilities(path)  # fixed for the life of the bridge
         self.window = Window(self.caps)
         self.sky = Sky(clock)
+        self.notice: str | None = None  # why the chosen place was not taken, for the caller
+        if place is None:
+            place, self.notice = choose_place()
+            if self.notice:
+                logging.getLogger(__name__).warning(self.notice)
+        self.moment = Moment(place, wall, mono)
         self.dropped = False
         self._proc: subprocess.Popen[bytes] | None = None
         self._owes_newline = False
@@ -1220,10 +1344,13 @@ class Bridge:
         if self.dropped:
             self.window.reset()
             self.sky.forget()
+            self.moment.forget()
             self.dropped = False
         if sight is None:
             return
-        self.send(self.sky.lines(self.caps) + self.window.update(sight))
+        self.send(
+            self.moment.lines(self.caps) + self.sky.lines(self.caps) + self.window.update(sight)
+        )
 
     def send(self, lines: Sequence[str]) -> bool:
         """Write the lines; False when some were dropped or the program is gone. Never raises."""

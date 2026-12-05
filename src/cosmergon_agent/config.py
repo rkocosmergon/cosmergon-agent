@@ -240,6 +240,15 @@ def set_display_currency(currency: str) -> bool:
     return True
 
 
+def pov_place() -> str | None:
+    """The place of the 3D view: ``[pov] standort``, a name (``hamburg``) or ``"lat,lon"``.
+
+    The raw text, checked by ``pov_bridge.choose_place``; ``None`` if never set.
+    """
+    value = (_read_raw_soft().get("pov") or {}).get("standort")
+    return value if isinstance(value, str) else None
+
+
 SCOPE_PLACES = ("off", "agent", "economy", "log", "full")
 
 

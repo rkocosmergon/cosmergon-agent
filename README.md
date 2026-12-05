@@ -272,6 +272,12 @@ workflow that built them: `gh attestation verify <archive> --repo rkocosmergon/c
 over the view where a window follower runs (Shikigon on Omarchy), else beside the terminal. Without
 it, or on a system without a built program, the view stays in characters.
 
+The time of day follows `COSMERGON_POV_TZ` (default Europe/Berlin). Sun and moon stand by your
+place: `[pov] standort = "hamburg"` in `~/.cosmergon/config.toml` (default Hamburg; also
+`berlin`, `muenchen`, `koeln`, `frankfurt`, `wien`, `zuerich`, `london`, `new-york`, `sydney`, or
+`"53.5511,9.9937"` in degrees) or `COSMERGON_POV_PLACE`. A value that does not parse is reported
+and Hamburg is used. Shadows are on by default in the program; the bridge sends nothing for them.
+
 It only reads, and only what is public: the entity stream of one cube
 (`/ws/entities/{cube}`), that cube's level (`/api/v1/render/iso/cube/{id}/level/{z}`), for
 the flight its list of levels (`/api/v1/render/iso/cube/{id}`) and, for the random cam and
